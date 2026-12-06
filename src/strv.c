@@ -73,6 +73,67 @@ int strv_cmpn(strv_t l, strv_t r, size_t len)
 	return l.len < r.len ? -1 : 1;
 }
 
+strv_t strv_skip(strv_t str, size_t count)
+{
+	if (!str.data || count > str.len) {
+		return STRV_NULL;
+	}
+
+	return STRVN(str.data + count, str.len - count);
+}
+
+int strv_starts_with(strv_t str, strv_t prefix)
+{
+	return str.data && prefix.data && prefix.len <= str.len && mem_cmp(str.data, prefix.data, prefix.len) == 0;
+}
+
+const char *strv_find(strv_t str, strv_t needle)
+{
+	if (!str.data || !needle.data || needle.len > str.len) {
+		return NULL;
+	}
+
+	if (!needle.len) {
+		return str.data;
+	}
+
+	for (size_t i = 0; i <= str.len - needle.len; i++) {
+		if (str.data[i] == needle.data[0] && mem_cmp(str.data + i, needle.data, needle.len) == 0) {
+			return str.data + i;
+		}
+	}
+
+	return NULL;
+}
+
+static size_t span(strv_t str, strv_t chars, int accept)
+{
+	size_t len = chars.data ? chars.len : 0;
+	size_t i   = 0;
+	while (str.data && i < str.len) {
+		size_t j = 0;
+		while (j < len && chars.data[j] != str.data[i]) {
+			j++;
+		}
+		if ((j < len) != accept) {
+			break;
+		}
+		i++;
+	}
+
+	return i;
+}
+
+size_t strv_span(strv_t str, strv_t accept)
+{
+	return span(str, accept, 1);
+}
+
+size_t strv_cspan(strv_t str, strv_t reject)
+{
+	return span(str, reject, 0);
+}
+
 int strv_to_int(strv_t str, int *res)
 {
 	if (str.data == NULL || str.len < 1) {

@@ -1,5 +1,6 @@
 #include "str.h"
 
+#include "cfs.h"
 #include "log.h"
 #include "mem.h"
 #include "test.h"
@@ -131,6 +132,82 @@ TEST(str_cat)
 	EXPECT_EQ(str.len, 5);
 
 	str_free(&str);
+
+	END;
+}
+
+TEST(str_readline)
+{
+	START;
+
+	FILE *file = tmpfile();
+	EXPECT_NOT_NULL(file);
+	if (!file) {
+		END;
+	}
+	str_t line  = STR_NULL;
+	strv_t text = STRV("\r\nabc\0def\nlast");
+	EXPECT_EQ(cfs_write(file, text.data, text.len), CERR_OK);
+	rewind(file);
+
+	EXPECT_EQ(str_readline(NULL, file), CERR_VAL);
+	EXPECT_EQ(str_readline(&line, NULL), CERR_VAL);
+	EXPECT_EQ(str_readline(&line, file), CERR_OK);
+	EXPECT_EQ(strv_eq(STRVS(line), STRV("\n")), 1);
+	EXPECT_EQ(str_readline(&line, file), CERR_OK);
+	EXPECT_EQ(strv_eq(STRVS(line), STRV("abc\0def\n")), 1);
+	EXPECT_EQ(str_readline(&line, file), CERR_OK);
+	EXPECT_EQ(strv_eq(STRVS(line), STRV("last")), 1);
+	EXPECT_EQ(str_readline(&line, file), CERR_END);
+	EXPECT_EQ(line.len, 0);
+	str_free(&line);
+	EXPECT_EQ(cfs_close(file), CERR_OK);
+
+	END;
+}
+
+TEST(str_readline_growth)
+{
+	START;
+
+	FILE *file = tmpfile();
+	EXPECT_NOT_NULL(file);
+	if (!file) {
+		END;
+	}
+	char bytes[5000];
+	mem_set(bytes, 'x', sizeof(bytes));
+	EXPECT_EQ(cfs_write(file, bytes, sizeof(bytes)), CERR_OK);
+	rewind(file);
+	str_t line = strz(2);
+	mem_oom(1);
+	log_set_quiet(0, 1);
+	cerr_t err = str_readline(&line, file);
+	log_set_quiet(0, 0);
+	mem_oom(0);
+	EXPECT_EQ(err, CERR_MEM);
+	rewind(file);
+	EXPECT_EQ(str_readline(&line, file), CERR_OK);
+	EXPECT_EQ(strv_eq(STRVS(line), STRVN(bytes, sizeof(bytes))), 1);
+	str_free(&line);
+	EXPECT_EQ(cfs_close(file), CERR_OK);
+
+	END;
+}
+
+TEST(str_readline_error)
+{
+	START;
+
+	void *file = NULL;
+	EXPECT_EQ(cfs_open("t_str_readline.txt", "wb", &file), CERR_OK);
+	if (file) {
+		str_t line = STR_NULL;
+		EXPECT_EQ(str_readline(&line, file), CERR_DESC);
+		str_free(&line);
+		EXPECT_EQ(cfs_close(file), CERR_OK);
+		EXPECT_EQ(cfs_rmfile("t_str_readline.txt"), CERR_OK);
+	}
 
 	END;
 }
@@ -317,6 +394,9 @@ STEST(str)
 	RUN(str_zero);
 	RUN(str_resize);
 	RUN(str_cat);
+	RUN(str_readline);
+	RUN(str_readline_growth);
+	RUN(str_readline_error);
 	RUN(str_to_upper);
 	RUN(str_replace);
 	RUN(str_replace_oom);

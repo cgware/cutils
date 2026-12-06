@@ -70,6 +70,69 @@ TEST(strv_cmpn)
 	END;
 }
 
+TEST(strv_skip)
+{
+	START;
+
+	strv_t view = STRV("a\0b");
+	strv_t rest = strv_skip(view, 1);
+	EXPECT_PTR(rest.data, view.data + 1);
+	EXPECT_EQ(rest.len, 2);
+	EXPECT_EQ(strv_skip(view, 3).len, 0);
+	EXPECT_NULL(strv_skip(view, 4).data);
+
+	END;
+}
+
+TEST(strv_starts_with)
+{
+	START;
+
+	strv_t view = STRV("a\0b");
+	EXPECT_EQ(strv_starts_with(view, STRV("a\0")), 1);
+	EXPECT_EQ(strv_starts_with(view, STRV("a\0bc")), 0);
+
+	END;
+}
+
+TEST(strv_find)
+{
+	START;
+
+	const char bytes[] = {'a', '\0', 'b', 'c'};
+	strv_t view	   = STRVN(bytes, 3);
+	EXPECT_PTR(strv_find(view, STRV("\0b")), bytes + 1);
+	EXPECT_PTR(strv_find(view, STRV("")), bytes);
+	EXPECT_NULL(strv_find(view, STRV("c")));
+	EXPECT_NULL(strv_find(view, STRV("a\0bc")));
+	EXPECT_NULL(strv_find(STRV_NULL, STRV("")));
+	EXPECT_NULL(strv_find(view, STRV_NULL));
+
+	END;
+}
+
+TEST(strv_span)
+{
+	START;
+
+	EXPECT_EQ(strv_span(STRV("abba!"), STRV("ba")), 4);
+	EXPECT_EQ(strv_span(STRV("abc"), STRV_NULL), 0);
+	EXPECT_EQ(strv_span(STRV_NULL, STRV("a")), 0);
+
+	END;
+}
+
+TEST(strv_cspan)
+{
+	START;
+
+	EXPECT_EQ(strv_cspan(STRV("abc\0"), STRV("\0")), 3);
+	EXPECT_EQ(strv_cspan(STRV("abc"), STRV("x")), 3);
+	EXPECT_EQ(strv_cspan(STRV("abc"), STRV("a")), 0);
+
+	END;
+}
+
 TEST(strv_to_int)
 {
 	START;
@@ -175,6 +238,11 @@ STEST(strv)
 	RUN(strv_eq);
 	RUN(strv_cmp);
 	RUN(strv_cmpn);
+	RUN(strv_skip);
+	RUN(strv_starts_with);
+	RUN(strv_find);
+	RUN(strv_span);
+	RUN(strv_cspan);
 	RUN(strv_to_int);
 	RUN(strv_lsplit);
 	RUN(strv_rsplit);

@@ -75,12 +75,6 @@ size_t log_format(dst_t dst, log_event_t *ev, int header, int colors, int locati
 	return dst.off - start;
 }
 
-static size_t file_putv(dst_t dst, const char *format, va_list args)
-{
-	int length = vfprintf(dst.dst, format, args);
-	return length > 0 ? (size_t)length : 0;
-}
-
 static int add_sink(log_sink_t sink)
 {
 	if (sink.level < LOG_TRACE || sink.level > LOG_FATAL) {
@@ -234,7 +228,7 @@ int log_write(int level, const char *component, const char *file, const char *fu
 				sinks[i].dst.off += written;
 				cspinlock_unlock(&config_lock);
 			} else if (sink.kind == LOG_SINK_FILE && !sink.quiet && level >= sink.level) {
-				dst_t dst = {.putv = file_putv, .dst = sink.file};
+				dst_t dst = DST_FILE(sink.file);
 				log_format(dst, &ev, sink.header, c_term_color(sink.file), location);
 			}
 			cspinlock_unlock(&output_lock);

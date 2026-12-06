@@ -100,10 +100,12 @@ int str_resize(str_t *str, size_t size)
 		return 0;
 	}
 
-	char *data = mem_realloc(str->data, size, str->size);
+	char *data = !str->data && !str->size ? mem_alloc(size) : mem_realloc(str->data, size, str->size);
 	if (data == NULL) {
 		return 1;
 	}
+
+	data[str->len] = '\0';
 
 	str->data = data;
 	str->size = size;
@@ -125,6 +127,44 @@ str_t *str_cat(str_t *str, strv_t src)
 	str->data[str->len] = '\0';
 
 	return str;
+}
+
+cerr_t str_readline(str_t *str, FILE *file)
+{
+	if (!str || !file || (!str->data && str->size)) {
+		return CERR_VAL;
+	}
+
+	str->len = 0;
+	if (str->data) {
+		str->data[0] = '\0';
+	}
+
+	int c;
+	while ((c = fgetc(file)) != EOF) {
+		if (str->len + 1 >= str->size) {
+			size_t size = str->size ? str->size * 2 : 128;
+			if (size <= str->size || str_resize(str, size)) {
+				return CERR_MEM;
+			}
+		}
+
+		if (c == '\n' && str->len && str->data[str->len - 1] == '\r') {
+			str->len--;
+		}
+
+		str->data[str->len++] = (char)c;
+		str->data[str->len]   = '\0';
+		if (c == '\n') {
+			return CERR_OK;
+		}
+	}
+
+	if (ferror(file)) {
+		return CERR_DESC;
+	}
+
+	return str->len ? CERR_OK : CERR_END;
 }
 
 int str_to_upper(strv_t str, str_t *dst)

@@ -1,8 +1,11 @@
 #ifndef STR_H
 #define STR_H
 
+#include "cerr.h"
 #include "print.h"
 #include "strv.h"
+
+#include <stdio.h>
 
 typedef struct str_s {
 	size_t size;
@@ -22,6 +25,8 @@ void str_zero(str_t *str);
 int str_resize(str_t *str, size_t size);
 
 str_t *str_cat(str_t *str, strv_t src);
+
+cerr_t str_readline(str_t *str, FILE *file);
 
 int str_to_upper(strv_t str, str_t *dst);
 
