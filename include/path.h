@@ -5,11 +5,7 @@
 #include "str.h"
 #include "strv.h"
 
-#if defined(C_WIN)
-	#define SEP "\\"
-#else
-	#define SEP "/"
-#endif
+#define SEP C_PATH_SEP
 
 typedef struct path_s {
 	size_t len;

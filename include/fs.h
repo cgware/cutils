@@ -2,6 +2,7 @@
 #define FS_H
 
 #include "buf.h"
+#include "path.h"
 #include "str.h"
 #include "strbuf.h"
 
@@ -36,6 +37,7 @@ int fs_rmdir(fs_t *fs, strv_t path);
 int fs_rmfile(fs_t *fs, strv_t path);
 int fs_rmpath(fs_t *fs, strv_t base, strv_t path);
 
+int fs_resolve(fs_t *fs, strv_t base, strv_t path, path_t *out);
 int fs_getcwd(fs_t *fs, str_t *path);
 
 int fs_lsdir(fs_t *fs, strv_t path, strbuf_t *dirs);

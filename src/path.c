@@ -5,15 +5,9 @@
 #include "platform.h"
 #include "str.h"
 
-#if defined(C_WIN)
-	#define CSEP '\\'
-#else
-	#define CSEP '/'
-#endif
-
 path_t *path_init(path_t *path, strv_t str)
 {
-	return path_init_s(path, str, CSEP);
+	return path_init_s(path, str, SEP[0]);
 }
 
 path_t *path_init_s(path_t *path, strv_t str, char sep)
@@ -38,7 +32,7 @@ path_t *path_init_s(path_t *path, strv_t str, char sep)
 
 path_t *path_push(path_t *path, strv_t child)
 {
-	return path_push_s(path, child, CSEP);
+	return path_push_s(path, child, SEP[0]);
 }
 
 path_t *path_push_s(path_t *path, strv_t child, char sep)
@@ -108,7 +102,7 @@ int path_ends(const path_t *path, strv_t str)
 
 int path_calc_rel(strv_t path, strv_t dest, path_t *out)
 {
-	return path_calc_rel_s(path, dest, CSEP, out);
+	return path_calc_rel_s(path, dest, SEP[0], out);
 }
 
 int path_calc_rel_s(strv_t path, strv_t dest, char sep, path_t *out)
@@ -165,12 +159,12 @@ int pathv_is_rel(strv_t path)
 
 int pathv_lsplit(strv_t path, strv_t *l, strv_t *r)
 {
-	return strv_lsplit(path, CSEP, l, r);
+	return strv_lsplit(path, SEP[0], l, r);
 }
 
 int pathv_rsplit(strv_t path, strv_t *l, strv_t *r)
 {
-	return strv_rsplit(path, CSEP, l, r);
+	return strv_rsplit(path, SEP[0], l, r);
 }
 
 path_t *path_merge(path_t *path, strv_t rel)

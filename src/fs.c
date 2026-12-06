@@ -23,6 +23,7 @@ typedef cerr_t (*fs_mkfile_fn)(fs_t *fs, strv_t path);
 typedef cerr_t (*fs_rmdir_fn)(fs_t *fs, strv_t path);
 typedef cerr_t (*fs_rmfile_fn)(fs_t *fs, strv_t path);
 
+typedef cerr_t (*fs_resolve_fn)(fs_t *fs, strv_t base, strv_t path, path_t *out);
 typedef cerr_t (*fs_getcwd_fn)(fs_t *fs, str_t *path);
 
 typedef int (*fs_lsdir_cb)(strv_t path, strv_t dir, strbuf_t *dirs);
@@ -44,6 +45,7 @@ typedef struct fs_ops_s {
 	fs_mkfile_fn mkfile;
 	fs_rmdir_fn rmdir;
 	fs_rmfile_fn rmfile;
+	fs_resolve_fn resolve;
 	fs_getcwd_fn getcwd;
 	fs_lsdir_fn lsdir;
 	fs_lsfile_fn lsfile;
@@ -505,6 +507,23 @@ static cerr_t vfs_rmfile(fs_t *fs, strv_t path)
 	return CERR_OK;
 }
 
+static const strv_t vfs_root = STRVT("/");
+
+static cerr_t ofs_resolve(fs_t *fs, strv_t base, strv_t path, path_t *out)
+{
+	(void)fs;
+	return cfs_resolve(base, path, out->data, sizeof(out->data));
+}
+
+static cerr_t vfs_resolve(fs_t *fs, strv_t base, strv_t path, path_t *out)
+{
+	(void)fs;
+	if (!base.data && !base.len) {
+		base = vfs_root;
+	}
+	return cfs_path_resolve(base, path, out->data, sizeof(out->data));
+}
+
 static cerr_t ofs_getcwd(fs_t *fs, str_t *path)
 {
 	(void)fs;
@@ -523,14 +542,12 @@ static cerr_t vfs_getcwd(fs_t *fs, str_t *path)
 		return CERR_VAL;
 	}
 
-	strv_t cwd = STRV("/");
-
-	if (path->size < cwd.len + 1) {
+	if (path->size < vfs_root.len + 1) {
 		return CERR_MEM;
 	}
 
 	path->len = 0;
-	str_cat(path, cwd);
+	str_cat(path, vfs_root);
 
 	return CERR_OK;
 }
@@ -642,41 +659,43 @@ static int vfs_lsfile(fs_t *fs, strv_t path, strbuf_t *files)
 static const fs_ops_t s_fs_ops[] = {
 	[0] =
 		{
-			.open	= ofs_open,
-			.close	= ofs_close,
-			.writeb = ofs_writeb,
-			.writes = ofs_writes,
-			.readb	= ofs_readb,
-			.reads	= ofs_reads,
-			.du	= ofs_du,
-			.isdir	= ofs_isdir,
-			.isfile = ofs_isfile,
-			.mkdir	= ofs_mkdir,
-			.mkfile = ofs_mkfile,
-			.rmdir	= ofs_rmdir,
-			.rmfile = ofs_rmfile,
-			.getcwd = ofs_getcwd,
-			.lsdir	= ofs_lsdir,
-			.lsfile = ofs_lsfile,
+			.open	 = ofs_open,
+			.close	 = ofs_close,
+			.writeb	 = ofs_writeb,
+			.writes	 = ofs_writes,
+			.readb	 = ofs_readb,
+			.reads	 = ofs_reads,
+			.du	 = ofs_du,
+			.isdir	 = ofs_isdir,
+			.isfile	 = ofs_isfile,
+			.mkdir	 = ofs_mkdir,
+			.mkfile	 = ofs_mkfile,
+			.rmdir	 = ofs_rmdir,
+			.rmfile	 = ofs_rmfile,
+			.resolve = ofs_resolve,
+			.getcwd	 = ofs_getcwd,
+			.lsdir	 = ofs_lsdir,
+			.lsfile	 = ofs_lsfile,
 		},
 	[1] =
 		{
-			.open	= vfs_open,
-			.close	= vfs_close,
-			.writeb = vfs_writeb,
-			.writes = vfs_writes,
-			.readb	= vfs_readb,
-			.reads	= vfs_reads,
-			.du	= vfs_du,
-			.isdir	= vfs_isdir,
-			.isfile = vfs_isfile,
-			.mkdir	= vfs_mkdir,
-			.mkfile = vfs_mkfile,
-			.rmdir	= vfs_rmdir,
-			.rmfile = vfs_rmfile,
-			.getcwd = vfs_getcwd,
-			.lsdir	= vfs_lsdir,
-			.lsfile = vfs_lsfile,
+			.open	 = vfs_open,
+			.close	 = vfs_close,
+			.writeb	 = vfs_writeb,
+			.writes	 = vfs_writes,
+			.readb	 = vfs_readb,
+			.reads	 = vfs_reads,
+			.du	 = vfs_du,
+			.isdir	 = vfs_isdir,
+			.isfile	 = vfs_isfile,
+			.mkdir	 = vfs_mkdir,
+			.mkfile	 = vfs_mkfile,
+			.rmdir	 = vfs_rmdir,
+			.rmfile	 = vfs_rmfile,
+			.resolve = vfs_resolve,
+			.getcwd	 = vfs_getcwd,
+			.lsdir	 = vfs_lsdir,
+			.lsfile	 = vfs_lsfile,
 		},
 };
 
@@ -1024,6 +1043,22 @@ int fs_rmpath(fs_t *fs, strv_t base, strv_t path)
 
 	strbuf_free(&files);
 
+	return CERR_OK;
+}
+
+int fs_resolve(fs_t *fs, strv_t base, strv_t path, path_t *out)
+{
+	if (!fs || !out) {
+		return CERR_VAL;
+	}
+
+	path_t resolved = {0};
+	cerr_t err	= s_fs_ops[fs->virt].resolve(fs, base, path, &resolved);
+	if (err) {
+		return err;
+	}
+	resolved.len = strv_cstr(resolved.data).len;
+	*out	     = resolved;
 	return CERR_OK;
 }
 
