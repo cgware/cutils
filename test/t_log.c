@@ -4,6 +4,11 @@
 
 #include <string.h>
 
+static u64 fixed_clock(void)
+{
+	return 1234;
+}
+
 TEST(log_print)
 {
 	START;
@@ -15,20 +20,8 @@ TEST(log_print)
 	int message_id	  = log_add_output(DST_BUF(message), LOG_DEBUG, 0, 0);
 	EXPECT_EQ(plain_id >= 0 && color_id >= 0 && message_id >= 0, 1);
 	log_debug("test", "value %d", 7);
-	uint y, m, d, H, M, S, U, x;
-	EXPECT_FMT(plain, 8, "%4u-%2u-%2u %2u:%2u:%2u.%3u DEBUG test             value %u\n", &y, &m, &d, &H, &M, &S, &U, &x);
-	EXPECT_EQ(x, 7);
-	EXPECT_FMT(colored,
-		   8,
-		   "\033[90m%4u-%2u-%2u %2u:%2u:%2u.%3u\033[0m \033[36mDEBUG\033[0m test             value %u\n",
-		   &y,
-		   &m,
-		   &d,
-		   &H,
-		   &M,
-		   &S,
-		   &U,
-		   &x);
+	EXPECT_STR(plain, "1970-01-01 00:00:01.234 DEBUG test             value 7\n");
+	EXPECT_STR(colored, "\033[90m1970-01-01 00:00:01.234\033[0m \033[36mDEBUG\033[0m test             value 7\n");
 	EXPECT_STR(message, "value 7\n");
 	EXPECT_EQ(log_remove_callback(plain_id), 0);
 	EXPECT_EQ(log_remove_callback(color_id), 0);
@@ -164,6 +157,83 @@ static void count_event(log_event_t *ev, void *user)
 	(void)ev;
 	int *count = user;
 	(*count)++;
+}
+
+static u64 clock_reads;
+
+static u64 counting_clock(void)
+{
+	return clock_reads++;
+}
+
+TEST(log_set_clock)
+{
+	START;
+	log_clock_fn previous	  = log_set_clock(NULL);
+	log_clock_fn system_clock = log_set_clock(counting_clock);
+	EXPECT(previous == fixed_clock);
+	EXPECT(log_set_clock(NULL) == counting_clock);
+	EXPECT(log_set_clock(previous) == system_clock);
+	END;
+}
+
+TEST(log_write_filtered_clock)
+{
+	START;
+	int count	      = 0;
+	clock_reads	      = 0;
+	log_clock_fn previous = log_set_clock(counting_clock);
+	log_debug("test", "no subscriber");
+
+	int id = log_add_callback(count_event, &count, LOG_INFO);
+	EXPECT_GE(id, 0);
+	log_debug("test", "below minimum");
+	EXPECT_EQ(log_set_quiet(id, 1), 0);
+	log_info("test", "quiet");
+	EXPECT_EQ(clock_reads, 0u);
+	EXPECT_EQ(count, 0);
+
+	EXPECT_EQ(log_set_quiet(id, 0), 1);
+	log_info("test", "accepted");
+	EXPECT_EQ(clock_reads, 1u);
+	EXPECT_EQ(count, 1);
+	EXPECT_EQ(log_remove_callback(id), 0);
+	log_set_clock(previous);
+	END;
+}
+
+static void log_nested_event(log_event_t *event, void *user)
+{
+	u64 *timestamp = user;
+	if (event->level == LOG_INFO) {
+		*timestamp = event->timestamp;
+		log_debug("test", "nested %d", 8);
+	}
+}
+
+TEST(log_write_recursive_callback)
+{
+	START;
+	char output[160]      = {0};
+	u64 timestamp	      = UINT64_MAX;
+	clock_reads	      = 0;
+	log_clock_fn previous = log_set_clock(counting_clock);
+	int first	      = log_add_callback(log_nested_event, &timestamp, LOG_DEBUG);
+	int second	      = log_add_output(DST_BUF(output), LOG_DEBUG, 1, 0);
+	EXPECT_GE(first, 0);
+	EXPECT_GT(second, first);
+
+	log_info("test", "outer %d", 7);
+	EXPECT_EQ(timestamp, 0u);
+	EXPECT_EQ(clock_reads, 2u);
+	EXPECT_STR(output,
+		   "1970-01-01 00:00:00.001 DEBUG test             nested 8\n"
+		   "1970-01-01 00:00:00.000 INFO  test             outer 7\n");
+
+	EXPECT_EQ(log_remove_callback(second), 0);
+	EXPECT_EQ(log_remove_callback(first), 0);
+	log_set_clock(previous);
+	END;
 }
 
 typedef struct remove_state_s {
@@ -322,11 +392,15 @@ TEST(log_strerror)
 STEST(log)
 {
 	SSTART;
+	log_clock_fn previous = log_set_clock(fixed_clock);
 	RUN(log_print);
 	RUN(log_file);
 	RUN(log_output_controls);
 	RUN(log_location);
 	RUN(log_callback);
+	RUN(log_set_clock);
+	RUN(log_write_filtered_clock);
+	RUN(log_write_recursive_callback);
 	RUN(log_remove_during_callback);
 	RUN(log_replace_during_callback);
 	RUN(log_controls);
@@ -334,5 +408,6 @@ STEST(log)
 	RUN(log_write_invalid);
 	RUN(log_format_failure);
 	RUN(log_strerror);
+	log_set_clock(previous);
 	SEND;
 }

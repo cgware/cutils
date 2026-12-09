@@ -18,6 +18,7 @@ typedef struct log_event_s {
 } log_event_t;
 
 typedef void (*log_callback_fn)(log_event_t *ev, void *user);
+typedef u64 (*log_clock_fn)(void);
 
 #define LOG_MAX_CALLBACKS 32
 
@@ -45,6 +46,7 @@ int log_set_level(int id, int minimum);
 int log_set_quiet(int id, int quiet);
 int log_set_header(int id, int enabled);
 void log_set_location(int enabled);
+log_clock_fn log_set_clock(log_clock_fn clock);
 
 size_t log_format(dst_t dst, log_event_t *event, int header, int colors, int location);
 const char *log_level_str(int level);

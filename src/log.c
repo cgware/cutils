@@ -28,6 +28,7 @@ static log_sink_t sinks[LOG_MAX_CALLBACKS];
 static cspinlock_t config_lock = CSPINLOCK_INIT;
 static cspinlock_t output_lock = CSPINLOCK_INIT;
 static int location_enabled;
+static log_clock_fn event_clock = c_time;
 
 static const char *level_strs[]	  = {"TRACE", "DEBUG", "INFO", "WARN", "ERROR", "FATAL"};
 static const char *level_colors[] = {"\033[94m", "\033[36m", "\033[32m", "\033[33m", "\033[31m", "\033[35m"};
@@ -186,11 +187,45 @@ const char *log_level_str(int level)
 	return level >= LOG_TRACE && level <= LOG_FATAL ? level_strs[level] : "UNKNOWN";
 }
 
+log_clock_fn log_set_clock(log_clock_fn clock)
+{
+	cspinlock_lock(&config_lock);
+	log_clock_fn previous = event_clock;
+	event_clock	      = clock ? clock : c_time;
+	cspinlock_unlock(&config_lock);
+	return previous;
+}
+
+static int sink_accepts(const log_sink_t *sink, int level)
+{
+	return sink->kind != LOG_SINK_NONE && !sink->quiet && level >= sink->level;
+}
+
+static log_clock_fn clock_for_level(int level)
+{
+	log_clock_fn clock = NULL;
+	cspinlock_lock(&config_lock);
+	for (int i = 0; i < LOG_MAX_CALLBACKS; i++) {
+		if (sink_accepts(&sinks[i], level)) {
+			clock = event_clock;
+			break;
+		}
+	}
+	cspinlock_unlock(&config_lock);
+	return clock;
+}
+
 int log_write(int level, const char *component, const char *file, const char *func, int line, const char *fmt, ...)
 {
 	if (level < LOG_TRACE || level > LOG_FATAL || component == NULL || fmt == NULL) {
 		return 1;
 	}
+
+	log_clock_fn clock = clock_for_level(level);
+	if (clock == NULL) {
+		return 0;
+	}
+
 	va_list args;
 	va_start(args, fmt);
 	log_event_t base = {
@@ -199,16 +234,15 @@ int log_write(int level, const char *component, const char *file, const char *fu
 		.func	   = func,
 		.line	   = line,
 		.fmt	   = fmt,
-		.timestamp = c_time(),
+		.timestamp = clock(),
 		.level	   = level,
 	};
 
 	for (int i = 0; i < LOG_MAX_CALLBACKS; i++) {
 		cspinlock_lock(&config_lock);
 		log_sink_t sink = sinks[i];
-		int location	= location_enabled;
 		cspinlock_unlock(&config_lock);
-		if (sink.kind == LOG_SINK_NONE || sink.quiet || level < sink.level) {
+		if (!sink_accepts(&sink, level)) {
 			continue;
 		}
 
@@ -219,8 +253,8 @@ int log_write(int level, const char *component, const char *file, const char *fu
 		} else {
 			cspinlock_lock(&output_lock);
 			cspinlock_lock(&config_lock);
-			sink	 = sinks[i];
-			location = location_enabled;
+			sink	     = sinks[i];
+			int location = location_enabled;
 			cspinlock_unlock(&config_lock);
 			if (sink.kind == LOG_SINK_OUTPUT && !sink.quiet && level >= sink.level) {
 				size_t written = log_format(sink.dst, &ev, sink.header, sink.colors, location);
