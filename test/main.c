@@ -63,19 +63,23 @@ int main(int argc, char **argv)
 
 	log_add_output(DST_STD(), LOG_WARN, 1, 1);
 
-	if (t_init(argc, argv)) {
-		return 0;
+	t_runner_t runner;
+	t_runner_config_t config = {.dst = DST_STD(), .wdst = WDST_STD()};
+	int status		 = t_runner_init(&runner, config, argc, argv);
+	if (status != 0) {
+		return status < 0;
 	}
 
-	t_run(test_cutils, 1);
+	t_run(&runner, test_cutils, 1);
 
-	int ret = t_finish();
+	int ret = t_finish(&runner);
 
-	mem_print(DST_STD());
+	mem_print_stats(&runner.mem_stats, DST_STD());
 
-	if (mem_check()) {
+	if (mem_check_stats(&runner.mem_stats)) {
 		ret = 1;
 	}
 
+	t_runner_free(&runner);
 	return ret;
 }

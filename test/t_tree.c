@@ -316,8 +316,15 @@ TEST(tree_get_next)
 	END;
 }
 
+typedef struct {
+	t_runner_t *runner;
+	int count;
+} iterate_state_t;
+
 static int test_iterate_pre_root_cb(const tree_t *tree, tree_node_t node, void *value, int ret, int depth, int last, void *priv)
 {
+	iterate_state_t *state = priv;
+	t_runner_t *runner     = state->runner;
 	CSTART;
 
 	(void)tree;
@@ -327,7 +334,7 @@ static int test_iterate_pre_root_cb(const tree_t *tree, tree_node_t node, void *
 	EXPECT_EQ(depth, 0);
 	EXPECT_EQ(last, 0);
 
-	*(int *)priv += 1;
+	state->count += 1;
 
 	CEND;
 	return ret;
@@ -343,16 +350,16 @@ TEST(tree_iterate_pre_root)
 	tree_node_t root;
 	tree_node(&tree, &root);
 
-	int cnt = 0;
+	iterate_state_t state = {.runner = runner};
 
-	EXPECT_EQ(tree_iterate_pre(NULL, tree.cnt, NULL, 0, &cnt), 0);
+	EXPECT_EQ(tree_iterate_pre(NULL, tree.cnt, NULL, 0, &state), 0);
 	log_set_quiet(0, 1);
-	EXPECT_EQ(tree_iterate_pre(&tree, tree.cnt, NULL, 0, &cnt), 0);
+	EXPECT_EQ(tree_iterate_pre(&tree, tree.cnt, NULL, 0, &state), 0);
 	log_set_quiet(0, 0);
-	EXPECT_EQ(tree_iterate_pre(&tree, root, NULL, 0, &cnt), 0);
-	EXPECT_EQ(tree_iterate_pre(&tree, root, test_iterate_pre_root_cb, 0, &cnt), 0);
+	EXPECT_EQ(tree_iterate_pre(&tree, root, NULL, 0, &state), 0);
+	EXPECT_EQ(tree_iterate_pre(&tree, root, test_iterate_pre_root_cb, 0, &state), 0);
 
-	EXPECT_EQ(cnt, 1);
+	EXPECT_EQ(state.count, 1);
 
 	tree_free(&tree);
 
@@ -361,6 +368,8 @@ TEST(tree_iterate_pre_root)
 
 static int test_iterate_pre_child_cb(const tree_t *tree, tree_node_t node, void *value, int ret, int depth, int last, void *priv)
 {
+	iterate_state_t *state = priv;
+	t_runner_t *runner     = state->runner;
 	CSTART;
 
 	(void)tree;
@@ -377,7 +386,7 @@ static int test_iterate_pre_child_cb(const tree_t *tree, tree_node_t node, void 
 		break;
 	}
 
-	*(int *)priv += 1;
+	state->count += 1;
 
 	CEND;
 	return ret;
@@ -395,12 +404,12 @@ TEST(tree_iterate_pre_child)
 	tree_node(&tree, &child);
 	tree_add(&tree, root, child);
 
-	int cnt = 0;
+	iterate_state_t state = {.runner = runner};
 
-	int ret = tree_iterate_pre(&tree, root, test_iterate_pre_child_cb, 0, &cnt);
+	int ret = tree_iterate_pre(&tree, root, test_iterate_pre_child_cb, 0, &state);
 
 	EXPECT_EQ(child, 1);
-	EXPECT_EQ(cnt, 2);
+	EXPECT_EQ(state.count, 2);
 	EXPECT_EQ(ret, 0);
 
 	tree_free(&tree);
@@ -410,6 +419,8 @@ TEST(tree_iterate_pre_child)
 
 static int test_iterate_pre_childs_cb(const tree_t *tree, tree_node_t node, void *value, int ret, int depth, int last, void *priv)
 {
+	iterate_state_t *state = priv;
+	t_runner_t *runner     = state->runner;
 	CSTART;
 
 	(void)tree;
@@ -430,7 +441,7 @@ static int test_iterate_pre_childs_cb(const tree_t *tree, tree_node_t node, void
 		break;
 	}
 
-	*(int *)priv += 1;
+	state->count += 1;
 
 	CEND;
 	return ret;
@@ -450,13 +461,13 @@ TEST(tree_iterate_pre_childs)
 	tree_add(&tree, root, n1);
 	tree_add(&tree, root, n2);
 
-	int cnt = 0;
+	iterate_state_t state = {.runner = runner};
 
-	int ret = tree_iterate_pre(&tree, root, test_iterate_pre_childs_cb, 0, &cnt);
+	int ret = tree_iterate_pre(&tree, root, test_iterate_pre_childs_cb, 0, &state);
 
 	EXPECT_EQ(n1, 1);
 	EXPECT_EQ(n2, 2);
-	EXPECT_EQ(cnt, 3);
+	EXPECT_EQ(state.count, 3);
 	EXPECT_EQ(ret, 0);
 
 	tree_free(&tree);
@@ -466,6 +477,8 @@ TEST(tree_iterate_pre_childs)
 
 static int test_iterate_pre_grand_child_cb(const tree_t *tree, tree_node_t node, void *value, int ret, int depth, int last, void *priv)
 {
+	iterate_state_t *state = priv;
+	t_runner_t *runner     = state->runner;
 	CSTART;
 
 	(void)tree;
@@ -486,7 +499,7 @@ static int test_iterate_pre_grand_child_cb(const tree_t *tree, tree_node_t node,
 		break;
 	}
 
-	*(int *)priv += 1;
+	state->count += 1;
 
 	CEND;
 	return ret;
@@ -506,13 +519,13 @@ TEST(tree_iterate_pre_grand_child)
 	tree_add(&tree, root, n1);
 	tree_add(&tree, n1, n2);
 
-	int cnt = 0;
+	iterate_state_t state = {.runner = runner};
 
-	int ret = tree_iterate_pre(&tree, root, test_iterate_pre_grand_child_cb, 0, &cnt);
+	int ret = tree_iterate_pre(&tree, root, test_iterate_pre_grand_child_cb, 0, &state);
 
 	EXPECT_EQ(n1, 1);
 	EXPECT_EQ(n2, 2);
-	EXPECT_EQ(cnt, 3);
+	EXPECT_EQ(state.count, 3);
 	EXPECT_EQ(ret, 0);
 
 	tree_free(&tree);
@@ -522,13 +535,13 @@ TEST(tree_iterate_pre_grand_child)
 
 static int test_iterate_childs_cb(const tree_t *tree, tree_node_t node, void *value, int ret, int last, void *priv)
 {
+	t_runner_t *runner = priv;
 	CSTART;
 
 	(void)tree;
 	(void)node;
 	(void)value;
 	(void)last;
-	(void)priv;
 
 	EXPECT_FAIL("%s", "Not expected child");
 
@@ -546,7 +559,7 @@ TEST(tree_iterate_childs)
 	tree_node_t root;
 	tree_node(&tree, &root);
 
-	int ret = tree_iterate_childs(&tree, root, test_iterate_childs_cb, 0, NULL);
+	int ret = tree_iterate_childs(&tree, root, test_iterate_childs_cb, 0, runner);
 
 	EXPECT_EQ(ret, 0);
 
@@ -557,6 +570,8 @@ TEST(tree_iterate_childs)
 
 static int test_iterate_childs_root_cb(const tree_t *tree, tree_node_t node, void *value, int ret, int last, void *priv)
 {
+	iterate_state_t *state = priv;
+	t_runner_t *runner     = state->runner;
 	CSTART;
 
 	(void)tree;
@@ -565,7 +580,7 @@ static int test_iterate_childs_root_cb(const tree_t *tree, tree_node_t node, voi
 
 	EXPECT_EQ(node, 1);
 
-	*(int *)priv += 1;
+	state->count += 1;
 
 	CEND;
 	return ret;
@@ -583,11 +598,11 @@ TEST(tree_iterate_childs_root)
 	tree_node(&tree, &n1);
 	tree_add(&tree, root, n1);
 
-	int cnt = 0;
+	iterate_state_t state = {.runner = runner};
 
-	int ret = tree_iterate_childs(&tree, root, test_iterate_childs_root_cb, 0, &cnt);
+	int ret = tree_iterate_childs(&tree, root, test_iterate_childs_root_cb, 0, &state);
 
-	EXPECT_EQ(cnt, 1);
+	EXPECT_EQ(state.count, 1);
 	EXPECT_EQ(ret, 0);
 
 	tree_free(&tree);
@@ -597,6 +612,8 @@ TEST(tree_iterate_childs_root)
 
 static int test_iterate_childs_child_cb(const tree_t *tree, tree_node_t node, void *value, int ret, int last, void *priv)
 {
+	iterate_state_t *state = priv;
+	t_runner_t *runner     = state->runner;
 	CSTART;
 
 	(void)tree;
@@ -605,7 +622,7 @@ static int test_iterate_childs_child_cb(const tree_t *tree, tree_node_t node, vo
 	EXPECT_EQ(node, 1);
 	EXPECT_EQ(last, 1);
 
-	*(int *)priv += 1;
+	state->count += 1;
 
 	CEND;
 	return ret;
@@ -623,12 +640,12 @@ TEST(tree_iterate_childs_child)
 	tree_node(&tree, &child);
 	tree_add(&tree, root, child);
 
-	int cnt = 0;
+	iterate_state_t state = {.runner = runner};
 
-	int ret = tree_iterate_childs(&tree, root, test_iterate_childs_child_cb, 0, &cnt);
+	int ret = tree_iterate_childs(&tree, root, test_iterate_childs_child_cb, 0, &state);
 
 	EXPECT_EQ(child, 1);
-	EXPECT_EQ(cnt, 1);
+	EXPECT_EQ(state.count, 1);
 	EXPECT_EQ(ret, 0);
 
 	tree_free(&tree);
@@ -638,6 +655,8 @@ TEST(tree_iterate_childs_child)
 
 static int test_iterate_childs_childs_cb(const tree_t *tree, tree_node_t node, void *value, int ret, int last, void *priv)
 {
+	iterate_state_t *state = priv;
+	t_runner_t *runner     = state->runner;
 	CSTART;
 
 	(void)tree;
@@ -648,7 +667,7 @@ static int test_iterate_childs_childs_cb(const tree_t *tree, tree_node_t node, v
 	case 2: EXPECT_EQ(last, 1); break;
 	}
 
-	*(int *)priv += 1;
+	state->count += 1;
 
 	CEND;
 	return ret;
@@ -668,13 +687,13 @@ TEST(tree_iterate_childs_childs)
 	tree_add(&tree, root, n1);
 	tree_add(&tree, root, n2);
 
-	int cnt = 0;
+	iterate_state_t state = {.runner = runner};
 
-	int ret = tree_iterate_childs(&tree, root, test_iterate_childs_childs_cb, 0, &cnt);
+	int ret = tree_iterate_childs(&tree, root, test_iterate_childs_childs_cb, 0, &state);
 
 	EXPECT_EQ(n1, 1);
 	EXPECT_EQ(n2, 2);
-	EXPECT_EQ(cnt, 2);
+	EXPECT_EQ(state.count, 2);
 	EXPECT_EQ(ret, 0);
 
 	tree_free(&tree);
@@ -684,6 +703,8 @@ TEST(tree_iterate_childs_childs)
 
 static int test_iterate_childs_grand_child_cb(const tree_t *tree, tree_node_t node, void *value, int ret, int last, void *priv)
 {
+	iterate_state_t *state = priv;
+	t_runner_t *runner     = state->runner;
 	CSTART;
 
 	(void)tree;
@@ -694,7 +715,7 @@ static int test_iterate_childs_grand_child_cb(const tree_t *tree, tree_node_t no
 	case 2: EXPECT_EQ(last, 1); break;
 	}
 
-	*(int *)priv += 1;
+	state->count += 1;
 
 	CEND;
 	return ret;
@@ -716,14 +737,14 @@ TEST(tree_iterate_childs_grand_child)
 	tree_add(&tree, root, n2);
 	tree_add(&tree, n1, n3);
 
-	int cnt = 0;
+	iterate_state_t state = {.runner = runner};
 
-	int ret = tree_iterate_childs(&tree, root, test_iterate_childs_grand_child_cb, 0, &cnt);
+	int ret = tree_iterate_childs(&tree, root, test_iterate_childs_grand_child_cb, 0, &state);
 
 	EXPECT_EQ(n1, 1);
 	EXPECT_EQ(n2, 2);
 	EXPECT_EQ(n3, 3);
-	EXPECT_EQ(cnt, 2);
+	EXPECT_EQ(state.count, 2);
 	EXPECT_EQ(ret, 0);
 
 	tree_free(&tree);

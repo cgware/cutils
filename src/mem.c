@@ -40,9 +40,8 @@ static size_t print_mem(size_t mem, dst_t dst)
 	return dst.off - off;
 }
 
-size_t mem_print(dst_t dst)
+size_t mem_print_stats(const mem_stats_t *stats, dst_t dst)
 {
-	const mem_stats_t *stats = mem_stats_get();
 	if (stats == NULL) {
 		return 0;
 	}
@@ -56,21 +55,30 @@ size_t mem_print(dst_t dst)
 	dst.off += print_mem(stats->peak, dst);
 	dst.off += dputs(dst, STRV("    total:    "));
 	dst.off += print_mem(stats->total, dst);
-	dst.off += dputf(dst, "    allocs:   %d\n", stats->allocs);
-	dst.off += dputf(dst, "    reallocs: %d\n", stats->reallocs);
+	dst.off += dputf(dst, "    allocs:   %zu\n", stats->allocs);
+	dst.off += dputf(dst, "    reallocs: %zu\n", stats->reallocs);
 
 	return dst.off - off;
 }
 
-int mem_check()
+size_t mem_print(dst_t dst)
 {
-	const mem_stats_t *stats = mem_stats_get();
-	if (stats->mem == 0) {
+	return mem_print_stats(mem_stats_get(), dst);
+}
+
+int mem_check_stats(const mem_stats_t *stats)
+{
+	if (stats == NULL || stats->mem == 0) {
 		return 0;
 	}
 
-	log_warn("cutils.mem", "%d bytes not freed", stats->mem);
+	log_warn("cutils.mem", "%zu bytes not freed", stats->mem);
 	return 1;
+}
+
+int mem_check()
+{
+	return mem_check_stats(mem_stats_get());
 }
 
 #define MAX(a, b) (a) > (b) ? (a) : (b)

@@ -4,7 +4,10 @@
 #include "dst.h"
 #include "mem_stats.h"
 
+size_t mem_print_stats(const mem_stats_t *stats, dst_t dst);
 size_t mem_print(dst_t dst);
+
+int mem_check_stats(const mem_stats_t *stats);
 int mem_check();
 
 void *mem_alloc(size_t size);
