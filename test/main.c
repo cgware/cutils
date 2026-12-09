@@ -23,6 +23,7 @@ STEST(strbuf);
 STEST(strv);
 STEST(strvbuf);
 STEST(tbl);
+STEST(test_alloc);
 STEST(tree);
 STEST(type);
 
@@ -50,6 +51,7 @@ TEST(cutils)
 	RUN(strv);
 	RUN(strvbuf);
 	RUN(tbl);
+	RUN(test_alloc);
 	RUN(tree);
 	RUN(type);
 	SEND;
