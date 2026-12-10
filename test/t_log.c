@@ -202,6 +202,32 @@ TEST(log_write_filtered_clock)
 	END;
 }
 
+TEST(log_write_after_minimum_sink_removed)
+{
+	START;
+	int info_calls = 0, trace_calls = 0;
+	clock_reads	      = 0;
+	log_clock_fn previous = log_set_clock(counting_clock);
+	int info	      = log_add_callback(count_event, &info_calls, LOG_INFO);
+	int trace	      = log_add_callback(count_event, &trace_calls, LOG_TRACE);
+
+	log_debug("test", "trace sink only");
+	EXPECT_EQ(trace_calls, 1);
+	EXPECT_EQ(info_calls, 0);
+	EXPECT_EQ(clock_reads, 1u);
+
+	log_remove_callback(trace);
+	log_debug("test", "filtered");
+	EXPECT_EQ(clock_reads, 1u);
+	log_info("test", "remaining sink");
+	EXPECT_EQ(info_calls, 1);
+	EXPECT_EQ(clock_reads, 2u);
+
+	log_remove_callback(info);
+	log_set_clock(previous);
+	END;
+}
+
 static void log_nested_event(log_event_t *event, void *user)
 {
 	u64 *timestamp = user;
@@ -400,6 +426,7 @@ STEST(log)
 	RUN(log_callback);
 	RUN(log_set_clock);
 	RUN(log_write_filtered_clock);
+	RUN(log_write_after_minimum_sink_removed);
 	RUN(log_write_recursive_callback);
 	RUN(log_remove_during_callback);
 	RUN(log_replace_during_callback);

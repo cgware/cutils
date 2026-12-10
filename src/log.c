@@ -28,6 +28,7 @@ static log_sink_t sinks[LOG_MAX_CALLBACKS];
 static cspinlock_t config_lock = CSPINLOCK_INIT;
 static cspinlock_t output_lock = CSPINLOCK_INIT;
 static int location_enabled;
+static int minimum_level	= LOG_FATAL + 1;
 static log_clock_fn event_clock = c_time;
 
 static const char *level_strs[]	  = {"TRACE", "DEBUG", "INFO", "WARN", "ERROR", "FATAL"};
@@ -76,6 +77,16 @@ size_t log_format(dst_t dst, log_event_t *ev, int header, int colors, int locati
 	return dst.off - start;
 }
 
+static void update_minimum_level(void)
+{
+	minimum_level = LOG_FATAL + 1;
+	for (int i = 0; i < LOG_MAX_CALLBACKS; i++) {
+		if (sinks[i].kind != LOG_SINK_NONE && !sinks[i].quiet && sinks[i].level < minimum_level) {
+			minimum_level = sinks[i].level;
+		}
+	}
+}
+
 static int add_sink(log_sink_t sink)
 {
 	if (sink.level < LOG_TRACE || sink.level > LOG_FATAL) {
@@ -88,6 +99,7 @@ static int add_sink(log_sink_t sink)
 			continue;
 		}
 		sinks[i] = sink;
+		update_minimum_level();
 		cspinlock_unlock(&config_lock);
 		cspinlock_unlock(&output_lock);
 		return i;
@@ -131,6 +143,7 @@ int log_remove_callback(int id)
 		return 1;
 	}
 	sinks[id] = (log_sink_t){0};
+	update_minimum_level();
 	cspinlock_unlock(&config_lock);
 	cspinlock_unlock(&output_lock);
 	return 0;
@@ -145,6 +158,7 @@ int log_set_level(int id, int minimum)
 	}
 	int previous	= sinks[id].level;
 	sinks[id].level = minimum;
+	update_minimum_level();
 	cspinlock_unlock(&config_lock);
 	return previous;
 }
@@ -158,6 +172,7 @@ int log_set_quiet(int id, int quiet)
 	}
 	int previous	= sinks[id].quiet;
 	sinks[id].quiet = quiet != 0;
+	update_minimum_level();
 	cspinlock_unlock(&config_lock);
 	return previous;
 }
@@ -203,14 +218,8 @@ static int sink_accepts(const log_sink_t *sink, int level)
 
 static log_clock_fn clock_for_level(int level)
 {
-	log_clock_fn clock = NULL;
 	cspinlock_lock(&config_lock);
-	for (int i = 0; i < LOG_MAX_CALLBACKS; i++) {
-		if (sink_accepts(&sinks[i], level)) {
-			clock = event_clock;
-			break;
-		}
-	}
+	log_clock_fn clock = level >= minimum_level ? event_clock : NULL;
 	cspinlock_unlock(&config_lock);
 	return clock;
 }
