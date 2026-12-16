@@ -224,3 +224,8 @@ void mem_oom(int oom)
 	alloc_std_set_oom(oom);
 	log_set_quiet(0, oom ? 1 : 0);
 }
+
+void mem_oom_at(size_t nth)
+{
+	alloc_std_set_oom_at(nth);
+}

@@ -220,6 +220,29 @@ TEST(mem_oom)
 	END;
 }
 
+TEST(mem_oom_at)
+{
+	START;
+
+	alloc_t alloc = ALLOC_STD;
+	mem_oom_at(2);
+	void *ptr = alloc_alloc(&alloc, 4);
+	EXPECT_NOT_NULL(ptr);
+	EXPECT_NULL(mem_calloc(2, 1));
+	void *next = mem_alloc(1);
+	EXPECT_NOT_NULL(next);
+	mem_free(next, 1);
+	alloc_free(&alloc, ptr, 4);
+
+	mem_oom_at(1);
+	mem_oom_at(0);
+	ptr = mem_alloc(1);
+	EXPECT_NOT_NULL(ptr);
+	mem_free(ptr, 1);
+
+	END;
+}
+
 STEST(mem)
 {
 	SSTART;
@@ -240,6 +263,7 @@ STEST(mem)
 	RUN(mem_cmp);
 	RUN(mem_swap);
 	RUN(mem_oom);
+	RUN(mem_oom_at);
 
 	mem_stats_set((mem_stats_t *)mem);
 

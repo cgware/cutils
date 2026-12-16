@@ -25,5 +25,6 @@ int mem_swap(void *ptr1, void *ptr2, size_t size);
 void mem_free(void *memory, size_t size);
 
 void mem_oom(int oom);
+void mem_oom_at(size_t nth);
 
 #endif
