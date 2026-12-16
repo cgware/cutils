@@ -1,15 +1,12 @@
 #include "tree.h"
 
+#include "list_node.h"
 #include "log.h"
 #include "mem.h"
 
-typedef struct header_s {
-	tree_node_t child;
-} header_t;
-
 tree_t *tree_init(tree_t *tree, uint cap, size_t size, alloc_t alloc)
 {
-	return list_init(tree, cap, sizeof(header_t) + size, alloc);
+	return list_init(tree, cap, size, alloc);
 }
 
 void tree_free(tree_t *tree)
@@ -32,7 +29,7 @@ void tree_reset(tree_t *tree, uint cnt)
 	tree_node_t node = 0;
 	tree_foreach_all(tree, node)
 	{
-		header_t *header = list_get(tree, node);
+		list_node_header_t *header = arr_get(tree, node);
 		if (header->child >= cnt) {
 			header->child = (tree_node_t)-1;
 		}
@@ -45,15 +42,12 @@ void *tree_node(tree_t *tree, tree_node_t *node)
 		return NULL;
 	}
 
-	header_t *header = list_node(tree, node);
-	if (header == NULL) {
+	void *data = list_node(tree, node);
+	if (data == NULL) {
 		log_error("cutils.tree", "failed to create node");
-		return NULL;
 	}
 
-	header->child = (tree_node_t)-1;
-
-	return header + 1;
+	return data;
 }
 
 int tree_add(tree_t *tree, tree_node_t node, tree_node_t child)
@@ -62,7 +56,7 @@ int tree_add(tree_t *tree, tree_node_t node, tree_node_t child)
 		return 1;
 	}
 
-	header_t *header = list_get(tree, node);
+	list_node_header_t *header = arr_get(tree, node);
 	if (header == NULL) {
 		log_error("cutils.tree", "invalid node: %d", node);
 		return 1;
@@ -102,7 +96,7 @@ int tree_remove(tree_t *tree, tree_node_t node)
 	}
 
 	for (uint i = 0; i < tree->cnt; i++) {
-		header_t *data = list_get(tree, i);
+		list_node_header_t *data = arr_get(tree, i);
 		if (data->child == node) {
 			list_get_next(tree, node, &data->child);
 		}
@@ -117,13 +111,12 @@ void *tree_get(const tree_t *tree, tree_node_t node)
 		return NULL;
 	}
 
-	header_t *header = list_get(tree, node);
-	if (header == NULL) {
+	void *data = list_get(tree, node);
+	if (data == NULL) {
 		log_error("cutils.tree", "invalid node: %d", node);
-		return NULL;
 	}
 
-	return header == NULL ? NULL : header + 1;
+	return data;
 }
 
 void *tree_get_child(const tree_t *tree, tree_node_t node, tree_node_t *child)
@@ -132,7 +125,7 @@ void *tree_get_child(const tree_t *tree, tree_node_t node, tree_node_t *child)
 		return NULL;
 	}
 
-	header_t *header = list_get(tree, node);
+	list_node_header_t *header = arr_get(tree, node);
 	if (header == NULL) {
 		log_error("cutils.tree", "invalid node: %d", node);
 		return NULL;
@@ -151,8 +144,7 @@ void *tree_get_child(const tree_t *tree, tree_node_t node, tree_node_t *child)
 
 void *tree_get_next(const tree_t *tree, tree_node_t node, tree_node_t *next)
 {
-	header_t *header = list_get_next(tree, node, next);
-	return header == NULL ? NULL : header + 1;
+	return list_get_next(tree, node, next);
 }
 
 static int node_iterate_pre(const tree_t *tree, tree_node_t node, tree_iterate_cb cb, int ret, void *priv, int depth, int last)

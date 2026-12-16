@@ -128,8 +128,7 @@ int strbuf_set(strbuf_t *buf, uint id, strv_t strv)
 		return 1;
 	}
 
-	size_t *len = buf_get(&buf->buf, *off);
-	size_t diff = strv.len - *len;
+	size_t used = buf->buf.used;
 
 	if (strvbuf_set(&buf->buf, *off, strv)) {
 		log_error("cutils.strbuf", "failed to set string: '%.*s'", strv.len, strv.data);
@@ -139,7 +138,7 @@ int strbuf_set(strbuf_t *buf, uint id, strv_t strv)
 	id++;
 	arr_foreach(&buf->off, id, off)
 	{
-		*off += diff;
+		*off += buf->buf.used - used;
 	}
 
 	return 0;

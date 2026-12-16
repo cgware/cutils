@@ -1,12 +1,10 @@
 #include "mem.h"
 
+#include "alloc.h"
 #include "log.h"
 #include "platform.h"
 
 #include <memory.h>
-#include <stdlib.h>
-
-static int s_oom;
 
 static void get_max_unit(size_t *size, char *u)
 {
@@ -81,23 +79,16 @@ int mem_check()
 	return mem_check_stats(mem_stats_get());
 }
 
-#define MAX(a, b) (a) > (b) ? (a) : (b)
-
 void *mem_alloc(size_t size)
 {
 	if (size == 0) {
 		log_warn("cutils.mem", "malloc 0 bytes");
 	}
 
-	void *ptr = size > 0 && s_oom ? NULL : malloc(size);
-
+	void *ptr = alloc_alloc_std(NULL, size);
 	if (ptr == NULL) {
 		log_error("cutils.mem", "out of memory");
-		return NULL;
 	}
-
-	mem_stats_alloc(size);
-
 	return ptr;
 }
 
@@ -107,15 +98,10 @@ void *mem_calloc(size_t count, size_t size)
 		log_warn("cutils.mem", "calloc 0 bytes");
 	}
 
-	void *ptr = count * size > 0 && s_oom ? NULL : calloc(count, size);
-
+	void *ptr = alloc_calloc_std(count, size);
 	if (ptr == NULL) {
 		log_error("cutils.mem", "out of memory");
-		return NULL;
 	}
-
-	mem_stats_alloc(count * size);
-
 	return ptr;
 }
 
@@ -136,20 +122,11 @@ void *mem_realloc(void *memory, size_t new_size, size_t old_size)
 		return memory;
 	}
 
-	if (old_size == 0) {
-		return mem_alloc(new_size);
-	}
-
-	void *ptr = new_size > old_size && s_oom ? NULL : realloc(memory, new_size);
-
-	if (ptr == NULL) {
+	if (alloc_realloc_std(NULL, &memory, &old_size, new_size)) {
 		log_error("cutils.mem", "out of memory");
 		return NULL;
 	}
-
-	mem_stats_realloc(old_size, new_size);
-
-	return ptr;
+	return memory;
 }
 
 void *mem_set(void *dst, int val, size_t size)
@@ -163,6 +140,10 @@ void *mem_set(void *dst, int val, size_t size)
 
 void *mem_copy(void *dst, size_t size, const void *src, size_t len)
 {
+	if (!len) {
+		return dst;
+	}
+
 	if (len > size) {
 		log_error("cutils.mem", "destination too small: %d/%d", size, len);
 		return NULL;
@@ -176,6 +157,10 @@ void *mem_copy(void *dst, size_t size, const void *src, size_t len)
 
 void *mem_move(void *dst, size_t size, const void *src, size_t len)
 {
+	if (!len) {
+		return dst;
+	}
+
 	if (len > size) {
 		log_error("cutils.mem", "destination too small: %d/%d", size, len);
 		return NULL;
@@ -208,7 +193,7 @@ void *mem_replace(void *dst, size_t size, size_t len, const void *src, size_t ol
 
 int mem_cmp(const void *l, const void *r, size_t size)
 {
-	return memcmp(l, r, size);
+	return size ? memcmp(l, r, size) : 0;
 }
 
 int mem_swap(void *ptr1, void *ptr2, size_t size)
@@ -231,17 +216,11 @@ int mem_swap(void *ptr1, void *ptr2, size_t size)
 
 void mem_free(void *memory, size_t size)
 {
-	if (memory == NULL) {
-		return;
-	}
-
-	mem_stats_free(size);
-
-	free(memory);
+	alloc_free_std(NULL, memory, size);
 }
 
 void mem_oom(int oom)
 {
-	s_oom = oom;
+	alloc_std_set_oom(oom);
 	log_set_quiet(0, oom ? 1 : 0);
 }

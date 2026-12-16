@@ -563,6 +563,7 @@ static int ofs_lsdir(fs_t *fs, strv_t path, strbuf_t *dirs)
 	cfs_lsdir_foreach(i, path.data, &it, name, sizeof(name))
 	{
 		if (strbuf_add(dirs, strv_cstr(name), NULL)) {
+			cfs_lsdir_end(&it);
 			return CERR_MEM;
 		}
 	}
@@ -615,6 +616,7 @@ static int ofs_lsfile(fs_t *fs, strv_t path, strbuf_t *files)
 	cfs_lsfile_foreach(i, path.data, &it, name, sizeof(name))
 	{
 		if (strbuf_add(files, strv_cstr(name), NULL)) {
+			cfs_lsfile_end(&it);
 			return CERR_MEM;
 		}
 	}

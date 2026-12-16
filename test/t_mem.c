@@ -1,5 +1,6 @@
 #include "mem.h"
 
+#include "alloc.h"
 #include "log.h"
 #include "test.h"
 
@@ -206,8 +207,15 @@ TEST(mem_oom)
 {
 	START;
 
+	alloc_t alloc = ALLOC_STD;
+	void *ptr     = mem_alloc(1);
 	mem_oom(1);
+	EXPECT_NULL(mem_alloc(1));
+	EXPECT_NULL(mem_calloc(2, 1));
+	EXPECT_NULL(mem_realloc(ptr, 2, 1));
+	EXPECT_NULL(alloc_alloc(&alloc, 1));
 	mem_oom(0);
+	mem_free(ptr, 1);
 
 	END;
 }

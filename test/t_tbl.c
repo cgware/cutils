@@ -3,6 +3,7 @@
 #include "log.h"
 #include "mem.h"
 #include "test.h"
+#include "test_alloc.h"
 
 TEST(tbl_init_free)
 {
@@ -33,8 +34,15 @@ TEST(tbl_init_rows)
 	schema_add_layout(&tbl.schema, NULL, 0, &layout);
 
 	EXPECT_EQ(tbl_init_rows(NULL, 0, ALLOC_STD), 1);
+	test_alloc_t pool;
+	test_alloc_init(&pool, NULL, 0);
+	log_set_quiet(0, 1);
+	EXPECT_EQ(tbl_init_rows(&tbl, 1, pool.alloc), 1);
+	log_set_quiet(0, 0);
 	mem_oom(1);
 	EXPECT_EQ(tbl_init_rows(&tbl, 1, ALLOC_STD), 1);
+	EXPECT_NULL(tbl.rows.data);
+	EXPECT_EQ(tbl.rows.cap, 0);
 	mem_oom(0);
 	log_set_quiet(0, 1);
 	tbl.schema.layouts.cnt = 0;

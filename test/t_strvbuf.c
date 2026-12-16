@@ -116,6 +116,14 @@ TEST(strvbuf_get)
 		EXPECT_STRN(strv.data, "fg", strv.len);
 	}
 
+	EXPECT_EQ(strvbuf_set(&buf, off2, STRV("h")), 0);
+	EXPECT_EQ(strvbuf_app(&buf, off2, STRV("ij")), 0);
+	strv_t last = strvbuf_get(&buf, off2);
+	EXPECT_EQ(last.len, 3);
+	EXPECT_STRN(last.data, "hij", last.len);
+	strvbuf_reset(&buf, buf.used - 1);
+	EXPECT_NULL(strvbuf_get(&buf, off2).data);
+
 	strvbuf_free(&buf);
 
 	END;

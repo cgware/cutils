@@ -4,6 +4,8 @@
 #include "mem.h"
 #include "test.h"
 
+#include <stdint.h>
+
 TEST(tree_init_free)
 {
 	START;
@@ -29,6 +31,24 @@ TEST(tree_init_free)
 	END;
 }
 
+TEST(tree_alignment)
+{
+	START;
+
+	tree_t tree = {0};
+	EXPECT_NULL(tree_init(&tree, 1, SIZE_MAX, ALLOC_STD));
+	EXPECT_NOT_NULL(tree_init(&tree, 2, 3, ALLOC_STD));
+	for (int i = 0; i < 2; i++) {
+		tree_node_t node;
+		void *data = tree_node(&tree, &node);
+		EXPECT_NOT_NULL(data);
+		EXPECT_EQ((uintptr_t)data % _Alignof(max_align_t), 0);
+	}
+	tree_free(&tree);
+
+	END;
+}
+
 TEST(tree_reset)
 {
 	START;
@@ -49,9 +69,9 @@ TEST(tree_reset)
 
 	data = tree_get(&tree, root);
 
-	tree_node_t *child = data - 1;
-
-	EXPECT_EQ(*child, -1);
+	tree_node_t child;
+	EXPECT_NULL(tree_get_child(&tree, root, &child));
+	EXPECT_EQ(child, -1);
 	EXPECT_EQ(*data, 10);
 	EXPECT_EQ(tree.cnt, 1);
 
@@ -1163,6 +1183,7 @@ STEST(tree)
 	SSTART;
 
 	RUN(tree_init_free);
+	RUN(tree_alignment);
 	RUN(tree_reset);
 	RUN(tree_node);
 	RUN(tree_add);

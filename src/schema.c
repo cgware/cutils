@@ -49,6 +49,11 @@ int schema_add_fields(schema_t *schema, schema_field_desc_t *fields, size_t size
 	int ret = 0;
 
 	for (uint i = 0; i < size / sizeof(schema_field_desc_t); i++) {
+		if (fields[i].type == SCHEMA_TYPE_ENUM && fields[i].size > sizeof(fields[i].vals[0].val)) {
+			ret = 1;
+			continue;
+		}
+
 		uint fields_cnt;
 		schema_field_t *f = arr_add(&schema->fields, &fields_cnt);
 		if (f == NULL) {
@@ -95,14 +100,14 @@ int schema_add_fields(schema_t *schema, schema_field_desc_t *fields, size_t size
 		case SCHEMA_TYPE_FLAG:
 			for (uint j = 0; j < fields[i].vals_size / sizeof(schema_val_t); j++) {
 				size_t vals_cnt;
-				u8 tmp = 0;
-				if (buf_add(&schema->vals, f->size + sizeof(size_t), &tmp, &vals_cnt)) {
+				u8 *val = buf_alloc(&schema->vals, f->size + sizeof(size_t), &vals_cnt);
+				if (val == NULL) {
 					ret = 1;
 					continue;
 				}
-				u8 *val = buf_get(&schema->vals, vals_cnt);
 
-				if (strvbuf_add(&schema->strs, fields[i].vals[j].str, (size_t *)&val[f->size])) {
+				size_t str;
+				if (strvbuf_add(&schema->strs, fields[i].vals[j].str, &str)) {
 					buf_reset(&schema->vals, vals_cnt);
 					ret = 1;
 					continue;
@@ -114,6 +119,7 @@ int schema_add_fields(schema_t *schema, schema_field_desc_t *fields, size_t size
 
 				f->vals_cnt++;
 				mem_copy(val, f->size, &fields[i].vals[j].val, f->size);
+				mem_copy(val + f->size, sizeof(str), &str, sizeof(str));
 			}
 		default: break;
 		}
@@ -324,6 +330,13 @@ const void *schema_get_val(const schema_t *schema, uint member, const void *data
 	return &bytes[m->off];
 }
 
+static strv_t schema_val_str(const schema_t *schema, const u8 *data)
+{
+	size_t off;
+	mem_copy(&off, sizeof(off), data, sizeof(off));
+	return schema_get_str(schema, off);
+}
+
 static int bit_is_set(const byte *data, u8 bit)
 {
 	return data[bit >> 3] & (1u << (bit & 7));
@@ -371,7 +384,7 @@ size_t schema_print_val(const schema_t *schema, uint layout, uint member, const 
 				continue;
 			}
 
-			str = schema_get_str(schema, *(size_t *)(&v[f->size]));
+			str = schema_val_str(schema, v + f->size);
 			break;
 		}
 
@@ -384,7 +397,7 @@ size_t schema_print_val(const schema_t *schema, uint layout, uint member, const 
 				continue;
 			}
 
-			str = schema_get_str(schema, *(size_t *)(&v[sizeof(u8)]));
+			str = schema_val_str(schema, v + f->size);
 			dst.off += dputf(dst, "%.*s", str.len, str.data);
 		}
 

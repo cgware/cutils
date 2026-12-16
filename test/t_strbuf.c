@@ -207,6 +207,12 @@ TEST(strbuf_set)
 		EXPECT_STRN(val.data, "d", val.len);
 	}
 
+	EXPECT_EQ(strbuf_set(&strbuf, 1, STRV("efg")), 0);
+	EXPECT_EQ(strbuf_set(&strbuf, 0, STRV("x")), 0);
+	strv_t last = strbuf_get(&strbuf, 1);
+	EXPECT_EQ(last.len, 3);
+	EXPECT_STRN(last.data, "efg", last.len);
+
 	strbuf_free(&strbuf);
 
 	END;

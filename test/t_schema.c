@@ -91,6 +91,9 @@ TEST(schema_add_fields_enum)
 	mem_oom(0);
 	EXPECT_EQ(schema_add_fields(&schema, &fields, sizeof(fields)), 0);
 
+	fields.size = sizeof(vals[0].val) + 1;
+	EXPECT_EQ(schema_add_fields(&schema, &fields, sizeof(fields)), 1);
+
 	schema_free(&schema);
 
 	END;

@@ -10,7 +10,9 @@ TEST(strz)
 	START;
 
 	log_set_quiet(0, 1);
-	strz(0);
+	str_t empty = strz(0);
+	EXPECT_EQ(empty.size, 0);
+	str_free(&empty);
 	log_set_quiet(0, 0);
 	str_t str = strz(1);
 

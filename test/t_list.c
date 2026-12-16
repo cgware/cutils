@@ -1,8 +1,11 @@
 #include "list.h"
 
+#include "list_node.h"
 #include "log.h"
 #include "mem.h"
 #include "test.h"
+
+#include <stdint.h>
 
 TEST(list_init_free)
 {
@@ -32,6 +35,25 @@ TEST(list_init_free)
 	END;
 }
 
+TEST(list_alignment)
+{
+	START;
+
+	list_t list = {0};
+	EXPECT_NULL(list_init(&list, 1, SIZE_MAX, ALLOC_STD));
+	EXPECT_NULL(list_init(&list, 3, SIZE_MAX / 2, ALLOC_STD));
+	EXPECT_NOT_NULL(list_init(&list, 2, 3, ALLOC_STD));
+	for (int i = 0; i < 2; i++) {
+		list_node_t node;
+		void *data = list_node(&list, &node);
+		EXPECT_NOT_NULL(data);
+		EXPECT_EQ((uintptr_t)data % _Alignof(max_align_t), 0);
+	}
+	list_free(&list);
+
+	END;
+}
+
 TEST(list_reset)
 {
 	START;
@@ -52,9 +74,9 @@ TEST(list_reset)
 
 	data = list_get(&list, root);
 
-	list_node_t *next = data - 1;
-
-	EXPECT_EQ(*next, -1);
+	list_node_t next;
+	EXPECT_NULL(list_get_next(&list, root, &next));
+	EXPECT_EQ(next, -1);
 	EXPECT_EQ(*data, 10);
 
 	list_reset(&list, 2);
@@ -303,7 +325,8 @@ TEST(list_get_next_loop)
 
 	list_node_t root;
 	list_node(&list, &root);
-	*((list_node_t *)list_get(&list, root) - 1) = root;
+	list_node_header_t *header = arr_get(&list, root);
+	header->next		   = root;
 
 	log_set_quiet(0, 1);
 	EXPECT_NULL(list_get_next(&list, root, NULL));
@@ -482,6 +505,7 @@ STEST(list)
 	SSTART;
 
 	RUN(list_init_free);
+	RUN(list_alignment);
 	RUN(list_reset);
 	RUN(list_node);
 	RUN(list_nodes);

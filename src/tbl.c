@@ -43,7 +43,12 @@ int tbl_init_rows(tbl_t *tbl, uint cap, alloc_t alloc)
 		return 1;
 	}
 
-	if (arr_init(&tbl->rows, cap, layout->size, alloc) == NULL || strvbuf_init(&tbl->strs, cap, 16, alloc) == NULL) {
+	if (arr_init(&tbl->rows, cap, layout->size, alloc) == NULL) {
+		return 1;
+	}
+
+	if (strvbuf_init(&tbl->strs, cap, 16, alloc) == NULL) {
+		arr_free(&tbl->rows);
 		return 1;
 	}
 
