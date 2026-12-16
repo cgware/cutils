@@ -8,7 +8,7 @@
 
 list_t *list_init(list_t *list, uint cap, size_t size, alloc_t alloc)
 {
-	const size_t alignment = _Alignof(list_node_header_t);
+	const size_t alignment = LIST_NODE_ALIGNMENT;
 	if (size > SIZE_MAX - sizeof(list_node_header_t) - (alignment - 1)) {
 		return NULL;
 	}

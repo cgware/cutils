@@ -47,7 +47,7 @@ TEST(list_alignment)
 		list_node_t node;
 		void *data = list_node(&list, &node);
 		EXPECT_NOT_NULL(data);
-		EXPECT_EQ((uintptr_t)data % _Alignof(max_align_t), 0);
+		EXPECT_EQ((uintptr_t)data % LIST_NODE_ALIGNMENT, 0);
 	}
 	list_free(&list);
 

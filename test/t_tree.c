@@ -1,5 +1,6 @@
 #include "tree.h"
 
+#include "list_node.h"
 #include "log.h"
 #include "mem.h"
 #include "test.h"
@@ -42,7 +43,7 @@ TEST(tree_alignment)
 		tree_node_t node;
 		void *data = tree_node(&tree, &node);
 		EXPECT_NOT_NULL(data);
-		EXPECT_EQ((uintptr_t)data % _Alignof(max_align_t), 0);
+		EXPECT_EQ((uintptr_t)data % LIST_NODE_ALIGNMENT, 0);
 	}
 	tree_free(&tree);
 
