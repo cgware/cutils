@@ -1196,6 +1196,46 @@ TEST(sock_read_unconnected)
 	END;
 }
 
+TEST(sock_read_virtual_listener)
+{
+	START;
+
+	sock_t vss   = {0};
+	void *s      = NULL;
+	void *c      = NULL;
+	void *p      = NULL;
+	uint8_t data = 0x12;
+	uint8_t out  = 0;
+	size_t n     = 0;
+
+	EXPECT_NOT_NULL(sock_init(&vss, 4, 1, ALLOC_STD));
+	EXPECT_EQ(sock_open(&vss, SOCK_FAMILY_UNIX, SOCK_TYPE_STREAM, 0, &s), CERR_OK);
+	EXPECT_EQ(sock_open(&vss, SOCK_FAMILY_UNIX, SOCK_TYPE_STREAM, 0, &c), CERR_OK);
+	EXPECT_EQ(sock_bind(&vss, s, SOCK_FAMILY_UNIX, TEST_SOCK, sizeof(TEST_SOCK)), CERR_OK);
+	EXPECT_EQ(sock_listen(&vss, s, 1), CERR_OK);
+	EXPECT_EQ(sock_connect(&vss, c, SOCK_FAMILY_UNIX, TEST_SOCK, sizeof(TEST_SOCK)), CERR_OK);
+	EXPECT_EQ(sock_accept(&vss, s, &p), CERR_OK);
+
+	EXPECT_EQ(sock_write(&vss, p, &data, 1, NULL), CERR_OK);
+	EXPECT_EQ(sock_write(&vss, c, &data, 1, NULL), CERR_OK);
+	EXPECT_EQ(sock_listen(&vss, c, 1), CERR_OK);
+	EXPECT_EQ(sock_listen(&vss, p, 1), CERR_OK);
+
+	log_set_quiet(0, 1);
+	EXPECT_EQ(sock_read(&vss, c, &out, 1, &n), CERR_STATE);
+	log_set_quiet(0, 0);
+	EXPECT_EQ(sock_read(&vss, p, &out, 1, &n), CERR_OK);
+	EXPECT_EQ(n, 1);
+	EXPECT_EQ(out, data);
+
+	sock_close(&vss, p);
+	sock_close(&vss, c);
+	sock_close(&vss, s);
+	sock_free(&vss);
+
+	END;
+}
+
 TEST(sock_read_peer_closed)
 {
 	START;
@@ -1397,6 +1437,7 @@ STEST(sock)
 	RUN(sock_read_invalid);
 	RUN(sock_read_all_invalid);
 	RUN(sock_read_unconnected);
+	RUN(sock_read_virtual_listener);
 	RUN(sock_read_peer_closed);
 	RUN(sock_read_all_valid);
 	RUN(sock_read_nonblock_empty);

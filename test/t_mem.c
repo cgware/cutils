@@ -228,7 +228,11 @@ TEST(mem_oom_at)
 	mem_oom_at(2);
 	void *ptr = alloc_alloc(&alloc, 4);
 	EXPECT_NOT_NULL(ptr);
+
+	int quiet = log_set_quiet(0, 1);
 	EXPECT_NULL(mem_calloc(2, 1));
+	log_set_quiet(0, quiet);
+
 	void *next = mem_alloc(1);
 	EXPECT_NOT_NULL(next);
 	mem_free(next, 1);
