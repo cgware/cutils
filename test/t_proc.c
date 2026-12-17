@@ -504,6 +504,94 @@ TEST(proc_gethostname_op_vp)
 	END;
 }
 
+static cerr_t read_proc_line(FILE *output, void *user)
+{
+	return str_readline(user, output);
+}
+
+static cerr_t mock_run_capture(void *ctx, const char *const argv[], cproc_output_fn read_output, void *user, int *exit_code)
+{
+	if (!strv_eq(strv_cstr(argv[1]), STRV("two words")) || argv[2]) {
+		return CERR_VAL;
+	}
+
+	*exit_code = 7;
+	return read_output(ctx, user);
+}
+
+TEST(proc_run_capture_invalid)
+{
+	START;
+
+	proc_t proc = {0};
+	proc_init(&proc, 0, 1, ALLOC_STD);
+	const char *argv[]  = {"test", NULL};
+	const char *empty[] = {"", NULL};
+	int code	    = 0;
+	EXPECT_EQ(proc_run_capture(NULL, argv, read_proc_line, NULL, &code), CERR_VAL);
+	EXPECT_EQ(proc_run_capture(&proc, NULL, read_proc_line, NULL, &code), CERR_VAL);
+	EXPECT_EQ(proc_run_capture(&proc, argv + 1, read_proc_line, NULL, &code), CERR_VAL);
+	EXPECT_EQ(proc_run_capture(&proc, empty, read_proc_line, NULL, &code), CERR_VAL);
+	EXPECT_EQ(proc_run_capture(&proc, argv, NULL, NULL, &code), CERR_VAL);
+	EXPECT_EQ(proc_run_capture(&proc, argv, read_proc_line, NULL, NULL), CERR_VAL);
+	EXPECT_EQ(proc_run_capture(&proc, argv, read_proc_line, NULL, &code), CERR_UNSUPPORTED);
+	EXPECT_EQ(code, -1);
+	proc_free(&proc);
+
+	END;
+}
+
+TEST(proc_run_capture_vp)
+{
+	START;
+
+	FILE *output = tmpfile();
+	EXPECT_NOT_NULL(output);
+	if (!output) {
+		END;
+	}
+	fputs("result\n", output);
+	rewind(output);
+
+	proc_t proc = {0};
+	proc_init(&proc, 0, 1, ALLOC_STD);
+	proc.run_capture   = mock_run_capture;
+	proc.run_ctx	   = output;
+	const char *argv[] = {"mock-program", "two words", NULL};
+	str_t line	   = STR_NULL;
+	int code;
+	EXPECT_EQ(proc_run_capture(&proc, argv, read_proc_line, &line, &code), CERR_OK);
+	EXPECT_EQ(code, 7);
+	EXPECT_STR(line.data, "result\n");
+	EXPECT_EQ(proc_run_capture(&proc, argv, read_proc_line, &line, &code), CERR_END);
+	str_free(&line);
+	proc_free(&proc);
+	fclose(output);
+
+	END;
+}
+
+TEST(proc_run_capture_op)
+{
+	START;
+
+	proc_t proc = {0};
+	proc_init(&proc, 0, 0, ALLOC_STD);
+	const char *argv[]    = {"hostname", NULL};
+	const char *missing[] = {"cutils-missing-executable", NULL};
+	str_t line	      = STR_NULL;
+	int code;
+	EXPECT_EQ(proc_run_capture(&proc, argv, read_proc_line, &line, &code), CERR_OK);
+	EXPECT_EQ(code, 0);
+	EXPECT_EQ(line.len > 0, 1);
+	EXPECT_EQ(proc_run_capture(&proc, missing, read_proc_line, &line, &code), CERR_NOT_FOUND);
+	EXPECT_EQ(code, -1);
+	str_free(&line);
+	proc_free(&proc);
+
+	END;
+}
+
 TEST(proc_cmd)
 {
 	START;
@@ -1152,6 +1240,9 @@ STEST(proc)
 	RUN(proc_setdlsym_uses_alloc);
 	RUN(proc_setdlsym_dlsyms_alloc_oom);
 	RUN(proc_cmd);
+	RUN(proc_run_capture_invalid);
+	RUN(proc_run_capture_vp);
+	RUN(proc_run_capture_op);
 	RUN(proc_getenv_invalid);
 	RUN(proc_getenv_vp_found);
 	RUN(proc_getenv_vp_not_found);

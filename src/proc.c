@@ -1,10 +1,10 @@
 #include "proc.h"
 
-#include "cproc.h"
 #include "log.h"
 #include "mem.h"
 
 typedef int (*proc_cmd_fn)(proc_t *proc, strv_t cmd);
+typedef cerr_t (*proc_capture_fn)(proc_t *proc, const char *const argv[], cproc_output_fn read_output, void *user, int *exit_code);
 typedef int (*proc_gethostname_fn)(proc_t *proc, char *name, size_t len);
 typedef strv_t (*proc_getenv_fn)(proc_t *proc, strv_t name);
 typedef int (*proc_setenv_fn)(proc_t *proc, strv_t name, strv_t val, int overwrite);
@@ -16,6 +16,7 @@ typedef int (*proc_dlclose_fn)(proc_t *proc, void *lib);
 
 typedef struct proc_ops_s {
 	proc_cmd_fn cmd;
+	proc_capture_fn run_capture;
 	proc_gethostname_fn gethostname;
 	proc_getenv_fn getenv;
 	proc_setenv_fn setenv;
@@ -112,6 +113,20 @@ int vp_cmd(proc_t *proc, strv_t cmd)
 	str_cat(&proc->buf, STRV("\n"));
 
 	return 0;
+}
+
+static cerr_t op_run_capture(proc_t *proc, const char *const argv[], cproc_output_fn read_output, void *user, int *exit_code)
+{
+	(void)proc;
+	return cproc_run_capture(argv, read_output, user, exit_code);
+}
+
+static cerr_t vp_run_capture(proc_t *proc, const char *const argv[], cproc_output_fn read_output, void *user, int *exit_code)
+{
+	if (!proc->run_capture) {
+		return CERR_UNSUPPORTED;
+	}
+	return proc->run_capture(proc->run_ctx, argv, read_output, user, exit_code);
 }
 
 int op_gethostname(proc_t *proc, char *name, size_t len)
@@ -371,6 +386,7 @@ static const proc_ops_t s_proc_ops[] = {
 	[0] =
 		{
 			.cmd	     = op_cmd,
+			.run_capture = op_run_capture,
 			.gethostname = op_gethostname,
 			.getenv	     = op_getenv,
 			.setenv	     = op_setenv,
@@ -383,6 +399,7 @@ static const proc_ops_t s_proc_ops[] = {
 	[1] =
 		{
 			.cmd	     = vp_cmd,
+			.run_capture = vp_run_capture,
 			.gethostname = vp_gethostname,
 			.getenv	     = vp_getenv,
 			.setenv	     = vp_setenv,
@@ -400,7 +417,9 @@ proc_t *proc_init(proc_t *proc, size_t buf_size, int virt, alloc_t alloc)
 		return NULL;
 	}
 
-	proc->alloc = alloc;
+	proc->alloc	  = alloc;
+	proc->run_capture = NULL;
+	proc->run_ctx	  = NULL;
 
 	if (virt) {
 		if (buf_size > 0) {
@@ -445,6 +464,21 @@ int proc_cmd(proc_t *proc, strv_t cmd)
 	}
 
 	return s_proc_ops[proc->virt].cmd(proc, cmd);
+}
+
+cerr_t proc_run_capture(proc_t *proc, const char *const argv[], cproc_output_fn read_output, void *user, int *exit_code)
+{
+	if (!exit_code) {
+		return CERR_VAL;
+	}
+
+	*exit_code = -1;
+
+	if (!proc || !argv || !argv[0] || !argv[0][0] || !read_output) {
+		return CERR_VAL;
+	}
+
+	return s_proc_ops[proc->virt].run_capture(proc, argv, read_output, user, exit_code);
 }
 
 int proc_gethostname(proc_t *proc, char *name, size_t len)
