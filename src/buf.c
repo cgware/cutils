@@ -116,18 +116,24 @@ int buf_add(buf_t *buf, size_t size, const void *data, size_t *off)
 	return 0;
 }
 
+static int buf_resize_double(buf_t *buf, size_t required)
+{
+	return required > SIZE_MAX / 2 || buf_resize(buf, required * 2);
+}
+
+static int buf_reserve_additional(buf_t *buf, size_t size)
+{
+	if (buf == NULL || add_overflows(buf->used, size)) {
+		return 1;
+	}
+
+	size_t required = buf->used + size;
+	return required > buf->size && buf_resize_double(buf, required);
+}
+
 void *buf_alloc(buf_t *buf, size_t size, size_t *off)
 {
-	if (buf == NULL) {
-		return NULL;
-	}
-
-	if (add_overflows(buf->used, size)) {
-		return NULL;
-	}
-
-	size_t used = buf->used + size;
-	if (used > buf->size && (used > (size_t)-1 / 2 || buf_resize(buf, used * 2))) {
+	if (buf_reserve_additional(buf, size)) {
 		return NULL;
 	}
 
@@ -138,23 +144,14 @@ void *buf_alloc(buf_t *buf, size_t size, size_t *off)
 	if (off) {
 		*off = buf->used;
 	}
-	buf->used = used;
+	buf->used += size;
 
 	return data;
 }
 
 int buf_write_le(buf_t *buf, const void *val, size_t size)
 {
-	if (buf == NULL || val == NULL) {
-		return 1;
-	}
-
-	if (add_overflows(buf->used, size)) {
-		return 1;
-	}
-
-	size_t used = buf->used + size;
-	if (used > buf->size && (used > (size_t)-1 / 2 || buf_resize(buf, used * 2))) {
+	if (val == NULL || buf_reserve_additional(buf, size)) {
 		return 1;
 	}
 
@@ -163,16 +160,7 @@ int buf_write_le(buf_t *buf, const void *val, size_t size)
 
 int buf_write_u8le(buf_t *buf, u8 val)
 {
-	if (buf == NULL) {
-		return 1;
-	}
-
-	if (add_overflows(buf->used, sizeof(val))) {
-		return 1;
-	}
-
-	size_t used = buf->used + sizeof(val);
-	if (used > buf->size && (used > (size_t)-1 / 2 || buf_resize(buf, used * 2))) {
+	if (buf_reserve_additional(buf, sizeof(val))) {
 		return 1;
 	}
 
@@ -181,16 +169,7 @@ int buf_write_u8le(buf_t *buf, u8 val)
 
 int buf_write_u16le(buf_t *buf, u16 val)
 {
-	if (buf == NULL) {
-		return 1;
-	}
-
-	if (add_overflows(buf->used, sizeof(val))) {
-		return 1;
-	}
-
-	size_t used = buf->used + sizeof(val);
-	if (used > buf->size && (used > (size_t)-1 / 2 || buf_resize(buf, used * 2))) {
+	if (buf_reserve_additional(buf, sizeof(val))) {
 		return 1;
 	}
 
@@ -199,16 +178,7 @@ int buf_write_u16le(buf_t *buf, u16 val)
 
 int buf_write_u32le(buf_t *buf, u32 val)
 {
-	if (buf == NULL) {
-		return 1;
-	}
-
-	if (add_overflows(buf->used, sizeof(val))) {
-		return 1;
-	}
-
-	size_t used = buf->used + sizeof(val);
-	if (used > buf->size && (used > (size_t)-1 / 2 || buf_resize(buf, used * 2))) {
+	if (buf_reserve_additional(buf, sizeof(val))) {
 		return 1;
 	}
 
@@ -217,16 +187,7 @@ int buf_write_u32le(buf_t *buf, u32 val)
 
 int buf_write_u64le(buf_t *buf, u64 val)
 {
-	if (buf == NULL) {
-		return 1;
-	}
-
-	if (add_overflows(buf->used, sizeof(val))) {
-		return 1;
-	}
-
-	size_t used = buf->used + sizeof(val);
-	if (used > buf->size && (used > (size_t)-1 / 2 || buf_resize(buf, used * 2))) {
+	if (buf_reserve_additional(buf, sizeof(val))) {
 		return 1;
 	}
 
@@ -235,16 +196,7 @@ int buf_write_u64le(buf_t *buf, u64 val)
 
 int buf_write_be(buf_t *buf, const void *val, size_t size)
 {
-	if (buf == NULL || val == NULL) {
-		return 1;
-	}
-
-	if (add_overflows(buf->used, size)) {
-		return 1;
-	}
-
-	size_t used = buf->used + size;
-	if (used > buf->size && (used > (size_t)-1 / 2 || buf_resize(buf, used * 2))) {
+	if (val == NULL || buf_reserve_additional(buf, size)) {
 		return 1;
 	}
 
@@ -253,16 +205,7 @@ int buf_write_be(buf_t *buf, const void *val, size_t size)
 
 int buf_write_u8be(buf_t *buf, u8 val)
 {
-	if (buf == NULL) {
-		return 1;
-	}
-
-	if (add_overflows(buf->used, sizeof(val))) {
-		return 1;
-	}
-
-	size_t used = buf->used + sizeof(val);
-	if (used > buf->size && (used > (size_t)-1 / 2 || buf_resize(buf, used * 2))) {
+	if (buf_reserve_additional(buf, sizeof(val))) {
 		return 1;
 	}
 
@@ -271,16 +214,7 @@ int buf_write_u8be(buf_t *buf, u8 val)
 
 int buf_write_u16be(buf_t *buf, u16 val)
 {
-	if (buf == NULL) {
-		return 1;
-	}
-
-	if (add_overflows(buf->used, sizeof(val))) {
-		return 1;
-	}
-
-	size_t used = buf->used + sizeof(val);
-	if (used > buf->size && (used > (size_t)-1 / 2 || buf_resize(buf, used * 2))) {
+	if (buf_reserve_additional(buf, sizeof(val))) {
 		return 1;
 	}
 
@@ -289,16 +223,7 @@ int buf_write_u16be(buf_t *buf, u16 val)
 
 int buf_write_u32be(buf_t *buf, u32 val)
 {
-	if (buf == NULL) {
-		return 1;
-	}
-
-	if (add_overflows(buf->used, sizeof(val))) {
-		return 1;
-	}
-
-	size_t used = buf->used + sizeof(val);
-	if (used > buf->size && (used > (size_t)-1 / 2 || buf_resize(buf, used * 2))) {
+	if (buf_reserve_additional(buf, sizeof(val))) {
 		return 1;
 	}
 
@@ -307,16 +232,7 @@ int buf_write_u32be(buf_t *buf, u32 val)
 
 int buf_write_u64be(buf_t *buf, u64 val)
 {
-	if (buf == NULL) {
-		return 1;
-	}
-
-	if (add_overflows(buf->used, sizeof(val))) {
-		return 1;
-	}
-
-	size_t used = buf->used + sizeof(val);
-	if (used > buf->size && (used > (size_t)-1 / 2 || buf_resize(buf, used * 2))) {
+	if (buf_reserve_additional(buf, sizeof(val))) {
 		return 1;
 	}
 
@@ -582,7 +498,7 @@ buf_t *buf_replace(buf_t *buf, size_t off, const void *data, size_t old_len, siz
 	}
 
 	size_t used = buf->used - old_len + new_len;
-	if (new_len > old_len && (used > (size_t)-1 / 2 || buf_resize(buf, used * 2))) {
+	if (new_len > old_len && buf_resize_double(buf, used)) {
 		return NULL;
 	}
 

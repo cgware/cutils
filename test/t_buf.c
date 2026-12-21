@@ -3,6 +3,7 @@
 #include "log.h"
 #include "mem.h"
 #include "test.h"
+#include "test_alloc.h"
 
 TEST(buf_init_free)
 {
@@ -131,9 +132,12 @@ TEST(buf_alloc)
 	EXPECT_PTR(buf_alloc(&buf, 0, &off), buf.data);
 	EXPECT_EQ(off, 0);
 	EXPECT_EQ(buf.used, 0);
+	off = SIZE_MAX;
 	mem_oom(1);
 	EXPECT_NULL(buf_alloc(&buf, sizeof(uint), NULL));
+	EXPECT_NULL(buf_alloc(&buf, sizeof(uint), &off));
 	mem_oom(0);
+	EXPECT_EQ(off, SIZE_MAX);
 	EXPECT_EQ(buf.used, 0);
 
 	uint *val0 = buf_alloc(&buf, sizeof(*val0), &off);
@@ -154,6 +158,28 @@ TEST(buf_alloc)
 	EXPECT_NULL(buf_alloc(&buf, 1, NULL));
 
 	buf_free(&buf);
+
+	END;
+}
+
+TEST(buf_alloc_growth_overflow)
+{
+	START;
+
+	test_alloc_t pool;
+	test_alloc_init(&pool, NULL, 0);
+	u8 data	   = 42;
+	buf_t buf  = {.data = &data, .size = 1, .used = 1, .alloc = pool.alloc};
+	size_t off = 17;
+
+	EXPECT_NULL(buf_alloc(&buf, SIZE_MAX, &off));
+	EXPECT_NULL(buf_alloc(&buf, SIZE_MAX / 2, &off));
+	EXPECT_EQ(pool.calls, 0u);
+	EXPECT_EQ(off, 17u);
+	EXPECT_PTR(buf.data, &data);
+	EXPECT_EQ(buf.size, 1u);
+	EXPECT_EQ(buf.used, 1u);
+	EXPECT_EQ(data, 42);
 
 	END;
 }
@@ -330,6 +356,31 @@ TEST(buf_write_u32be)
 
 	buf_free(&buf);
 
+	END;
+}
+
+TEST(buf_write_u32be_growth)
+{
+	START;
+
+	buf_t buf = {0};
+	REQUIRE_OK(buf_init(&buf, 4, ALLOC_STD) == NULL);
+
+	mem_oom(1);
+	EXPECT_EQ(buf_write_u32be(&buf, 0x12345678), 0);
+	EXPECT_EQ(buf_write_u32be(&buf, 0x90abcdef), 1);
+	mem_oom(0);
+
+	EXPECT_EQ(buf.size, 4u);
+	EXPECT_EQ(buf.used, 4u);
+	EXPECT_EQ(buf_cmp(&buf, 0, 4, "\x12\x34\x56\x78"), 0);
+
+	EXPECT_EQ(buf_write_u32be(&buf, 0x90abcdef), 0);
+	EXPECT_EQ(buf.size, 16u);
+	EXPECT_EQ(buf.used, 8u);
+	EXPECT_EQ(buf_cmp(&buf, 0, 8, "\x12\x34\x56\x78\x90\xab\xcd\xef"), 0);
+
+	buf_free(&buf);
 	END;
 }
 
@@ -1017,6 +1068,7 @@ STEST(buf)
 	RUN(buf_set);
 	RUN(buf_add);
 	RUN(buf_alloc);
+	RUN(buf_alloc_growth_overflow);
 	RUN(buf_write_le);
 	RUN(buf_write_be);
 	RUN(buf_write_u8le);
@@ -1026,6 +1078,7 @@ STEST(buf)
 	RUN(buf_write_u8be);
 	RUN(buf_write_u16be);
 	RUN(buf_write_u32be);
+	RUN(buf_write_u32be_growth);
 	RUN(buf_write_u64be);
 	RUN(buf_write_oom);
 	RUN(buf_write_overflow);
