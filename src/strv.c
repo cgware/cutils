@@ -148,7 +148,6 @@ int strv_to_int(strv_t str, int *res)
 		return 1;
 	}
 
-	/* Accumulate negatively so INT_MIN never needs a positive counterpart. */
 	int limit = negative ? INT_MIN : -INT_MAX;
 	int acc	  = 0;
 	for (; i < str.len; i++) {

@@ -28,6 +28,7 @@ TEST(strn)
 	strn(NULL, 0, 0);
 
 	strn("abc", 3, 1);
+	EXPECT_NULL(strn("abc", SIZE_MAX, 4).data);
 	str_t str = strn("abc", 2, 16);
 
 	EXPECT_STR(str.data, "ab");
@@ -124,6 +125,10 @@ TEST(str_cat)
 
 	EXPECT_NULL(str_cat(NULL, STRV("")));
 	EXPECT_NULL(str_cat(&str, STRV_NULL));
+	EXPECT_NULL(str_cat(&str, STRVN("x", SIZE_MAX - str.len)));
+	EXPECT_NULL(str_cat(&str, STRVN("x", SIZE_MAX)));
+	EXPECT_EQ(str.len, 3u);
+	EXPECT_STR(str.data, "abc");
 	mem_oom(1);
 	EXPECT_NULL(str_cat(&str, STRVN("def", 2)));
 	mem_oom(0);
@@ -221,6 +226,8 @@ TEST(str_to_upper)
 	str_t dst = strz(5);
 
 	EXPECT_EQ(str_to_upper(STRV_NULL, NULL), 1);
+	EXPECT_NE(str_to_upper(STRVN("x", SIZE_MAX), &dst), 0);
+	EXPECT_EQ(dst.len, 0u);
 	EXPECT_EQ(str_to_upper(STRV("abc;"), &dst), 0);
 
 	EXPECT_STR(dst.data, "ABC;");
@@ -241,6 +248,9 @@ TEST(str_replace)
 	int found = 0;
 
 	EXPECT_EQ(str_replace(NULL, STRV_NULL, STRV_NULL, NULL), 1);
+	EXPECT_NE(str_replace(&str, STRV("a"), STRVN("x", SIZE_MAX), &found), 0);
+	EXPECT_NE(str_replace(&str, STRV(""), STRV("x"), &found), 0);
+	EXPECT_STR(str.data, "ab<char>de");
 
 	EXPECT_EQ(str_replace(&str, STRV("<_>"), STRV("c"), &found), 0);
 	EXPECT_EQ(found, 0);
@@ -377,11 +387,22 @@ TEST(str_subreplace)
 	str_t str = STRB(buf, 10);
 
 	EXPECT_EQ(str_subreplace(NULL, 0, 0, STRV_NULL), 1);
+	EXPECT_NE(str_subreplace(&str, 8, 2, STRV("x")), 0);
+	EXPECT_NE(str_subreplace(&str, 0, str.len + 1, STRV("x")), 0);
+	EXPECT_NE(str_subreplace(&str, 2, 8, STRVN("x", SIZE_MAX)), 0);
+	EXPECT_EQ(str.len, 10u);
+	EXPECT_STR(str.data, "ab<char>de");
 	mem_oom(1);
 	EXPECT_EQ(str_subreplace(&str, 2, 8, STRV("ccccccccccc")), 1);
 	mem_oom(0);
 	EXPECT_EQ(str_subreplace(&str, 2, 8, STRV("c")), 0);
-	EXPECT_STRN(str.data, "abcde", str.len);
+	EXPECT_EQ(str.len, 5u);
+	EXPECT_STR(str.data, "abcde");
+	EXPECT_EQ(str_subreplace(&str, 5, 5, STRV("!")), 0);
+	EXPECT_STR(str.data, "abcde!");
+	EXPECT_EQ(str_subreplace(&str, 0, str.len, STRV_NULL), 0);
+	EXPECT_EQ(str.len, 0u);
+	EXPECT_STR(str.data, "");
 
 	END;
 }

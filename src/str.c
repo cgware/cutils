@@ -23,7 +23,7 @@ str_t strn(const char *cstr, size_t len, size_t size)
 		return (str_t){0};
 	}
 
-	if (len + 1 > size) {
+	if (len >= size) {
 		return (str_t){0};
 	}
 
@@ -48,7 +48,7 @@ str_t strv(const char *fmt, va_list args)
 		return (str_t){0};
 	}
 
-	str.size = size + 1;
+	str.size = (size_t)size + 1;
 	str.data = mem_alloc(str.size);
 	if (str.data == NULL) {
 		return (str_t){0};
@@ -112,13 +112,18 @@ int str_resize(str_t *str, size_t size)
 	return 0;
 }
 
+static int str_reserve(str_t *str, size_t kept, size_t added)
+{
+	return added >= SIZE_MAX - kept || str_resize(str, kept + added + 1);
+}
+
 str_t *str_cat(str_t *str, strv_t src)
 {
 	if (str == NULL || str->data == NULL || src.data == NULL) {
 		return NULL;
 	}
 
-	if (str_resize(str, str->len + src.len + 1)) {
+	if (str_reserve(str, str->len, src.len)) {
 		return NULL;
 	}
 
@@ -143,8 +148,7 @@ cerr_t str_readline(str_t *str, FILE *file)
 	int c;
 	while ((c = fgetc(file)) != EOF) {
 		if (str->len + 1 >= str->size) {
-			size_t size = str->size ? str->size * 2 : 128;
-			if (size <= str->size || str_resize(str, size)) {
+			if (str->size > SIZE_MAX / 2 || str_resize(str, str->size ? str->size * 2 : 128)) {
 				return CERR_MEM;
 			}
 		}
@@ -169,7 +173,7 @@ cerr_t str_readline(str_t *str, FILE *file)
 
 int str_to_upper(strv_t str, str_t *dst)
 {
-	if (dst == NULL || dst->size < str.len + 1) {
+	if (dst == NULL || str.len >= dst->size) {
 		return 1;
 	}
 
@@ -184,9 +188,16 @@ int str_to_upper(strv_t str, str_t *dst)
 	return 0;
 }
 
+static void str_replace_range(str_t *str, size_t start, size_t removed, strv_t replacement)
+{
+	mem_replace(str->data + start, str->size - start, str->len - start, replacement.data, removed, replacement.len);
+	str->len	    = str->len - removed + replacement.len;
+	str->data[str->len] = '\0';
+}
+
 int str_replace(str_t *str, strv_t from, strv_t to, int *found)
 {
-	if (str == NULL || from.data == NULL || str->len < from.len) {
+	if (str == NULL || from.data == NULL || from.len == 0 || str->len < from.len) {
 		return 1;
 	}
 
@@ -194,12 +205,9 @@ int str_replace(str_t *str, strv_t from, strv_t to, int *found)
 		*found = 0;
 	}
 
-	for (size_t i = 0; str->len >= from.len && i <= str->len - from.len; i++) {
-		if (strv_cmpn(STRVN(&str->data[i], str->len), from, from.len)) {
-			continue;
-		}
-
-		if (to.data == NULL) {
+	for (size_t i = 0; str->len >= from.len && i <= str->len - from.len;) {
+		if (to.data == NULL || strv_cmpn(STRVN(&str->data[i], str->len - i), from, from.len)) {
+			i++;
 			continue;
 		}
 
@@ -207,25 +215,13 @@ int str_replace(str_t *str, strv_t from, strv_t to, int *found)
 			*found = 1;
 		}
 
-		if (to.len < from.len) {
-			for (size_t j = i + to.len, k = i + from.len; k <= str->len; j++, k++) {
-				str->data[j] = str->data[k];
-			}
-		} else if (to.len > from.len) {
-			if (str->len + to.len - from.len >= str->size) {
-				return 1;
-			}
-			for (size_t j = str->len + to.len - from.len, k = str->len; k >= i + from.len; j--, k--) {
-				str->data[j] = str->data[k];
-			}
+		size_t kept = str->len - from.len;
+		if (kept >= str->size || to.len >= str->size - kept) {
+			return 1;
 		}
 
-		for (size_t j = 0; j < to.len; j++) {
-			str->data[i + j] = to.data[j];
-		}
-
-		str->len += to.len - from.len;
-		i = i + to.len - 1;
+		str_replace_range(str, i, from.len, to);
+		i += to.len;
 	}
 
 	return 0;
@@ -261,17 +257,17 @@ int str_rreplaces(str_t *str, const strv_t *from, const strv_t *to, size_t cnt)
 
 int str_subreplace(str_t *dst, size_t start, size_t end, strv_t str)
 {
-	if (dst == NULL || dst->data == NULL) {
+	if (dst == NULL || dst->data == NULL || start > end || end > dst->len) {
 		return 1;
 	}
 
-	if (str_resize(dst, dst->len + 1 + str.len - (end - start))) {
+	size_t removed = end - start;
+	size_t kept    = dst->len - removed;
+	if (str_reserve(dst, kept, str.len)) {
 		return 1;
 	}
 
-	mem_replace(&dst->data[start], dst->size - start, dst->len - start, str.data, end - start, str.len);
-
-	dst->len += str.len - (end - start);
+	str_replace_range(dst, start, removed, str);
 
 	return 0;
 }

@@ -1,16 +1,18 @@
 #include "strvbuf.h"
 
+#include "checked_size.h"
 #include "log.h"
 #include "mem.h"
 
 strvbuf_t *strvbuf_init(strvbuf_t *buf, uint cap, size_t len, alloc_t alloc)
 {
-	if (buf == NULL) {
+	size_t bytes;
+	if (buf == NULL || len > SIZE_MAX - sizeof(size_t) || size_mul_checked(cap, sizeof(size_t) + len, &bytes)) {
 		return NULL;
 	}
 
-	if (buf_init(buf, cap * (sizeof(size_t) + len), alloc) == NULL) {
-		log_error("cutils.strvbuf", "failed to intialize buffer");
+	if (buf_init(buf, bytes, alloc) == NULL) {
+		log_error("cutils.strvbuf", "failed to initialize buffer");
 		return NULL;
 	}
 

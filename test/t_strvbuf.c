@@ -3,6 +3,7 @@
 #include "log.h"
 #include "mem.h"
 #include "test.h"
+#include "test_alloc.h"
 
 TEST(strvbuf_init_free)
 {
@@ -26,6 +27,21 @@ TEST(strvbuf_init_free)
 	EXPECT_NULL(buf.data);
 	EXPECT_EQ(buf.size, 0);
 	EXPECT_EQ(buf.used, 0);
+
+	END;
+}
+
+TEST(strvbuf_init_size_overflow)
+{
+	START;
+
+	test_alloc_t pool;
+	test_alloc_init(&pool, NULL, 0);
+	strvbuf_t buf = {0};
+	EXPECT_NULL(strvbuf_init(&buf, 1, SIZE_MAX, pool.alloc));
+	EXPECT_NULL(strvbuf_init(&buf, 2, SIZE_MAX / 2, pool.alloc));
+	EXPECT_EQ(pool.calls, 0u);
+	EXPECT_NULL(buf.data);
 
 	END;
 }
@@ -198,6 +214,7 @@ STEST(strvbuf)
 	SSTART;
 
 	RUN(strvbuf_init_free);
+	RUN(strvbuf_init_size_overflow);
 	RUN(strvbuf_reset);
 	RUN(strvbuf_add);
 	RUN(strvbuf_add_oom);

@@ -3,6 +3,9 @@
 #include "log.h"
 #include "mem.h"
 #include "test.h"
+#include "test_alloc.h"
+
+#include <limits.h>
 
 TEST(arr_init_free)
 {
@@ -32,6 +35,37 @@ TEST(arr_init_free)
 	END;
 }
 
+TEST(arr_init_size_overflow)
+{
+	START;
+
+	test_alloc_t pool;
+	test_alloc_init(&pool, NULL, 0);
+	arr_t arr = {0};
+	EXPECT_NULL(arr_init(&arr, 2, SIZE_MAX / 2 + 1, pool.alloc));
+	EXPECT_EQ(pool.calls, 0u);
+	EXPECT_NULL(arr.data);
+
+	END;
+}
+
+TEST(arr_free_borrowed_storage)
+{
+	START;
+
+	int value = 42;
+	arr_t arr = {.data = &value, .cap = 1, .cnt = 1, .size = sizeof(value)};
+	arr_free(&arr);
+
+	EXPECT_NULL(arr.data);
+	EXPECT_EQ(arr.cap, 0u);
+	EXPECT_EQ(arr.cnt, 0u);
+	EXPECT_EQ(arr.size, 0u);
+	EXPECT_EQ(value, 42);
+
+	END;
+}
+
 TEST(arr_reset)
 {
 	START;
@@ -42,6 +76,14 @@ TEST(arr_reset)
 	arr_reset(&arr, 1);
 
 	EXPECT_EQ(arr.cnt, 0);
+
+	int values[] = {7, 9};
+	arr	     = (arr_t){.data = values, .cap = 2, .cnt = 2, .size = sizeof(int)};
+	arr_reset(&arr, 1);
+	EXPECT_EQ(arr.cnt, 1u);
+	EXPECT_EQ(arr.cap, 2u);
+	EXPECT_PTR(arr.data, values);
+	EXPECT_EQ(values[0], 7);
 
 	END;
 }
@@ -77,6 +119,44 @@ TEST(arr_resize)
 	END;
 }
 
+TEST(arr_resize_fixed_storage)
+{
+	START;
+
+	int value = 42;
+	arr_t arr = {.data = &value, .cap = 1, .cnt = 1, .size = sizeof(value)};
+	EXPECT_EQ(arr_resize(&arr, 1), 0);
+	EXPECT_NE(arr_resize(&arr, 2), 0);
+	EXPECT_PTR(arr.data, &value);
+	EXPECT_EQ(arr.cap, 1u);
+	EXPECT_EQ(arr.cnt, 1u);
+	EXPECT_EQ(value, 42);
+
+	END;
+}
+
+TEST(arr_resize_size_overflow)
+{
+	START;
+
+	test_alloc_slot_t slots[TEST_ALLOC_SLOTS(256)];
+	test_alloc_t pool;
+	test_alloc_init(&pool, slots, sizeof(slots) / sizeof(*slots));
+	arr_t arr = {0};
+	REQUIRE_OK(arr_init(&arr, 0, SIZE_MAX / 2 + 1, pool.alloc) == NULL);
+	void *data = arr.data;
+
+	EXPECT_NE(arr_resize(&arr, 2), 0);
+	EXPECT_EQ(pool.calls, 1u);
+	EXPECT_PTR(arr.data, data);
+	EXPECT_EQ(arr.cap, 0u);
+	EXPECT_EQ(arr.cnt, 0u);
+	arr_free(&arr);
+	EXPECT(test_alloc_clean(&pool));
+
+	END;
+}
+
 TEST(arr_add)
 {
 	START;
@@ -100,6 +180,45 @@ TEST(arr_add)
 	EXPECT_EQ(arr.cap, 2);
 
 	arr_free(&arr);
+
+	END;
+}
+
+TEST(arr_add_capacity_overflow)
+{
+	START;
+
+	byte storage   = 0;
+	const uint cap = UINT_MAX / 2 + 1;
+	arr_t arr      = {.data = &storage, .cap = cap, .cnt = cap, .size = sizeof(storage)};
+	uint id	       = 42;
+	EXPECT_NULL(arr_add(&arr, &id));
+	EXPECT_EQ(id, 42u);
+	EXPECT_EQ(arr.cnt, cap);
+	EXPECT_EQ(arr.cap, cap);
+	EXPECT_PTR(arr.data, &storage);
+
+	END;
+}
+
+TEST(arr_add_invalid_count)
+{
+	START;
+
+	byte storage = 42;
+	arr_t arr    = {.data = &storage, .cap = 1, .cnt = 2, .size = sizeof(storage)};
+	uint id	     = 17;
+	EXPECT_NULL(arr_add(&arr, &id));
+	EXPECT_EQ(id, 17u);
+	EXPECT_EQ(arr.cnt, 2u);
+	EXPECT_EQ(arr.cap, 1u);
+
+	arr.cnt = arr.cap = UINT_MAX;
+	EXPECT_NULL(arr_add(&arr, &id));
+	EXPECT_EQ(id, 17u);
+	EXPECT_EQ(arr.cnt, UINT_MAX);
+	EXPECT_EQ(arr.cap, UINT_MAX);
+	EXPECT_EQ(storage, 42);
 
 	END;
 }
@@ -163,9 +282,13 @@ TEST(arr_addv)
 	const int v0 = 1;
 	const int v1 = 2;
 
-	uint id;
+	uint id = 42;
 
 	EXPECT_EQ(arr_addv(NULL, NULL, NULL), 1);
+	EXPECT_NE(arr_addv(&arr, NULL, &id), 0);
+	EXPECT_EQ(id, 42u);
+	EXPECT_EQ(arr.cnt, 0u);
+
 	mem_oom(1);
 	EXPECT_EQ(arr_addv(&arr, &v0, NULL), 1);
 	mem_oom(0);
@@ -196,9 +319,13 @@ TEST(arr_addu)
 	const int v0 = 1;
 	const int v1 = 2;
 
-	uint id;
+	uint id = 42;
 
 	EXPECT_EQ(arr_addu(NULL, NULL, NULL), 1);
+	EXPECT_NE(arr_addu(&arr, NULL, &id), 0);
+	EXPECT_EQ(id, 42u);
+	EXPECT_EQ(arr.cnt, 0u);
+
 	mem_oom(1);
 	EXPECT_EQ(arr_addu(&arr, &v0, NULL), 1);
 	mem_oom(0);
@@ -269,6 +396,7 @@ TEST(arr_find_cmp)
 	EXPECT_EQ(arr_find_cmp(&arr, NULL, NULL, NULL, NULL), 1);
 	EXPECT_EQ(arr_find_cmp(&arr, &value0, NULL, NULL, NULL), 1);
 	EXPECT_EQ(arr_find_cmp(&arr, &value2, find_cb, NULL, NULL), 1);
+	EXPECT_EQ(arr_find_cmp(&arr, &value1, find_cb, NULL, NULL), 0);
 	EXPECT_EQ(arr_find_cmp(&arr, &value0, find_cb, NULL, &id), 0);
 	EXPECT_EQ(id, 0);
 	EXPECT_EQ(arr_find_cmp(&arr, &value1, find_cb, NULL, &id), 0);
@@ -315,6 +443,32 @@ TEST(arr_add_all)
 	END;
 }
 
+TEST(arr_add_all_rejected)
+{
+	START;
+
+	int storage[] = {1, 2};
+	int values[]  = {3, 4};
+	arr_t arr     = {.data = storage, .cap = 2, .cnt = 1, .size = sizeof(int)};
+	arr_t src     = {.data = values, .cap = 2, .cnt = 2, .size = sizeof(int)};
+	EXPECT_NULL(arr_add_all(&arr, &src));
+	EXPECT_EQ(arr.cnt, 1u);
+
+	src.cnt	 = 1;
+	src.size = sizeof(byte);
+	EXPECT_NULL(arr_add_all(&arr, &src));
+	EXPECT_EQ(arr.cnt, 1u);
+
+	src.size = sizeof(int);
+	arr.cnt	 = 3;
+	EXPECT_NULL(arr_add_all(&arr, &src));
+	EXPECT_EQ(arr.cnt, 3u);
+	EXPECT_EQ(storage[0], 1);
+	EXPECT_EQ(storage[1], 2);
+
+	END;
+}
+
 TEST(arr_add_unique)
 {
 	START;
@@ -355,6 +509,129 @@ TEST(arr_add_unique)
 	END;
 }
 
+TEST(arr_add_unique_rejected)
+{
+	START;
+
+	int storage = 42;
+	int value   = 7;
+	arr_t arr   = {.data = &storage, .cap = 1, .cnt = 1, .size = sizeof(storage)};
+	arr_t src   = {.data = &value, .cap = 1, .cnt = 1, .size = sizeof(byte)};
+	EXPECT_NULL(arr_add_unique(&arr, &src));
+	EXPECT_EQ(arr.cnt, 1u);
+
+	src.size = sizeof(value);
+	arr.cnt	 = 2;
+	EXPECT_NULL(arr_add_unique(&arr, &src));
+	EXPECT_EQ(arr.cnt, 2u);
+	EXPECT_EQ(storage, 42);
+
+	END;
+}
+
+TEST(arr_add_unique_growth_failure)
+{
+	START;
+
+	int values[] = {2, 3};
+	arr_t src    = {.data = values, .cap = 2, .cnt = 2, .size = sizeof(int)};
+	arr_t arr    = {0};
+	REQUIRE_OK(arr_init(&arr, 2, sizeof(int), ALLOC_STD) == NULL);
+	REQUIRE_OK(arr_addv(&arr, &(int){1}, NULL));
+	void *data = arr.data;
+
+	mem_oom(1);
+	EXPECT_NULL(arr_add_unique(&arr, &src));
+	mem_oom(0);
+	EXPECT_PTR(arr.data, data);
+	EXPECT_EQ(arr.cap, 2u);
+	EXPECT_EQ(arr.cnt, 1u);
+	EXPECT_EQ(*(int *)arr_get(&arr, 0), 1);
+	arr_free(&arr);
+
+	END;
+}
+
+TEST(arr_add_unique_single)
+{
+	START;
+
+	test_alloc_slot_t slots[TEST_ALLOC_SLOTS(256)];
+	test_alloc_t pool;
+	test_alloc_init(&pool, slots, sizeof(slots) / sizeof(*slots));
+	arr_t arr = {0};
+	REQUIRE_OK(arr_init(&arr, 1, sizeof(int), pool.alloc) == NULL);
+	REQUIRE_OK(arr_addv(&arr, &(int){7}, NULL));
+
+	int value    = 7;
+	arr_t src    = {.data = &value, .cap = 1, .cnt = 1, .size = sizeof(value)};
+	size_t calls = pool.calls;
+	pool.fail_at = calls + 1;
+	EXPECT_PTR(arr_add_unique(&arr, &src), &arr);
+	EXPECT_EQ(pool.calls, calls);
+	EXPECT_EQ(arr.cnt, 1u);
+
+	value = 9;
+	EXPECT_NULL(arr_add_unique(&arr, &src));
+	EXPECT_EQ(arr.cnt, 1u);
+	EXPECT_EQ(arr.cap, 1u);
+	EXPECT_EQ(*(int *)arr_get(&arr, 0), 7);
+
+	pool.fail_at = 0;
+	EXPECT_PTR(arr_add_unique(&arr, &src), &arr);
+	EXPECT_EQ(arr.cnt, 2u);
+	EXPECT_EQ(*(int *)arr_get(&arr, 1), 9);
+	arr_free(&arr);
+	EXPECT(test_alloc_clean(&pool));
+
+	END;
+}
+
+TEST(arr_add_unique_reserves_once)
+{
+	START;
+
+	test_alloc_slot_t slots[TEST_ALLOC_SLOTS(256)];
+	test_alloc_t pool;
+	test_alloc_init(&pool, slots, sizeof(slots) / sizeof(*slots));
+	arr_t arr = {0};
+	REQUIRE_OK(arr_init(&arr, 1, sizeof(int), pool.alloc) == NULL);
+	REQUIRE_OK(arr_addv(&arr, &(int){1}, NULL));
+
+	int values[] = {1, 2, 2, 3, 4, 3};
+	arr_t src    = {.data = values, .cap = 6, .cnt = 6, .size = sizeof(int)};
+	size_t calls = pool.calls;
+	EXPECT_PTR(arr_add_unique(&arr, &src), &arr);
+	EXPECT_EQ(pool.calls, calls + 1);
+	EXPECT_EQ(arr.cap, 4u);
+	EXPECT_EQ(arr.cnt, 4u);
+	for (uint i = 0; i < arr.cnt; i++) {
+		EXPECT_EQ(*(int *)arr_get(&arr, i), (int)i + 1);
+	}
+
+	arr_free(&arr);
+	EXPECT(test_alloc_clean(&pool));
+
+	END;
+}
+
+TEST(arr_add_unique_duplicates_fit)
+{
+	START;
+
+	int storage[] = {1, 0};
+	int values[]  = {2, 1, 2};
+	arr_t arr     = {.data = storage, .cap = 2, .cnt = 1, .size = sizeof(int)};
+	arr_t src     = {.data = values, .cap = 3, .cnt = 3, .size = sizeof(int)};
+	EXPECT_PTR(arr_add_unique(&arr, &src), &arr);
+	EXPECT_EQ(arr.cnt, 2u);
+	EXPECT_EQ(arr.cap, 2u);
+	EXPECT_EQ(storage[0], 1);
+	EXPECT_EQ(storage[1], 2);
+
+	END;
+}
+
 TEST(arr_merge_all)
 {
 	START;
@@ -391,6 +668,22 @@ TEST(arr_merge_all)
 	arr_free(&arr0);
 	arr_free(&arr1);
 	arr_free(&arrs);
+
+	END;
+}
+
+TEST(arr_merge_all_count_overflow)
+{
+	START;
+
+	test_alloc_t pool;
+	test_alloc_init(&pool, NULL, 0);
+	arr_t left  = {.cnt = UINT_MAX, .size = 1, .alloc = pool.alloc};
+	arr_t right = {.cnt = 1, .size = 1};
+	arr_t out   = {0};
+	EXPECT_NULL(arr_merge_all(&out, &left, &right));
+	EXPECT_EQ(pool.calls, 0u);
+	EXPECT_NULL(out.data);
 
 	END;
 }
@@ -440,11 +733,29 @@ static int t_arr_sort_cb(const void *a, const void *b, const void *priv)
 	return *(int *)a < *(int *)b ? -1 : 1;
 }
 
+TEST(arr_merge_unique_count_overflow)
+{
+	START;
+
+	test_alloc_t pool;
+	test_alloc_init(&pool, NULL, 0);
+	arr_t left  = {.cnt = UINT_MAX, .size = 1, .alloc = pool.alloc};
+	arr_t right = {.cnt = 1, .size = 1};
+	arr_t out   = {0};
+	EXPECT_NULL(arr_merge_unique(&out, &left, &right));
+	EXPECT_EQ(pool.calls, 0u);
+	EXPECT_NULL(out.data);
+
+	END;
+}
+
 TEST(arr_sort)
 {
 	START;
 
 	arr_t arr = {0};
+	EXPECT_PTR(arr_sort(&arr, t_arr_sort_cb, NULL), &arr);
+	EXPECT_EQ(arr.cnt, 0u);
 	arr_init(&arr, 2, sizeof(int), ALLOC_STD);
 
 	*(int *)arr_add(&arr, NULL) = 3;
@@ -499,14 +810,16 @@ TEST(arr_print)
 {
 	START;
 
-	arr_t arr = {0};
+	arr_t arr    = {0};
+	char buf[16] = {0};
+	EXPECT_EQ(arr_print(&arr, print_arr, DST_BUF(buf), NULL), 0);
+	EXPECT_STR(buf, "");
 	arr_init(&arr, 1, sizeof(int), ALLOC_STD);
 
 	*(int *)arr_add(&arr, NULL) = 0;
 	*(int *)arr_add(&arr, NULL) = 1;
 	*(int *)arr_add(&arr, NULL) = 2;
 
-	char buf[16] = {0};
 	EXPECT_EQ(arr_print(NULL, NULL, DST_BUF(buf), NULL), 0);
 	EXPECT_EQ(arr_print(&arr, NULL, DST_BUF(buf), NULL), 0);
 
@@ -526,9 +839,15 @@ STEST(arr)
 	SSTART;
 
 	RUN(arr_init_free);
+	RUN(arr_init_size_overflow);
+	RUN(arr_free_borrowed_storage);
 	RUN(arr_reset);
 	RUN(arr_resize);
+	RUN(arr_resize_fixed_storage);
+	RUN(arr_resize_size_overflow);
 	RUN(arr_add);
+	RUN(arr_add_capacity_overflow);
+	RUN(arr_add_invalid_count);
 	RUN(arr_get);
 	RUN(arr_set);
 	RUN(arr_addv);
@@ -536,9 +855,17 @@ STEST(arr)
 	RUN(arr_find);
 	RUN(arr_find_cmp);
 	RUN(arr_add_all);
+	RUN(arr_add_all_rejected);
 	RUN(arr_add_unique);
+	RUN(arr_add_unique_rejected);
+	RUN(arr_add_unique_growth_failure);
+	RUN(arr_add_unique_single);
+	RUN(arr_add_unique_reserves_once);
+	RUN(arr_add_unique_duplicates_fit);
 	RUN(arr_merge_all);
+	RUN(arr_merge_all_count_overflow);
 	RUN(arr_merge_unique);
+	RUN(arr_merge_unique_count_overflow);
 	RUN(arr_sort);
 	RUN(arr_foreach);
 	RUN(arr_print);

@@ -3,6 +3,8 @@
 #include "log.h"
 #include "mem.h"
 
+#include <limits.h>
+
 typedef struct field_map_s {
 	byte drop;
 	uint id;
@@ -16,10 +18,20 @@ schema_t *schema_init(schema_t *schema, uint fields_cap, uint layouts_cap, uint 
 
 	*schema = (schema_t){0};
 
+	const size_t val_size	 = sizeof(u64) + sizeof(size_t);
+	const size_t max_vals	 = SIZE_MAX / val_size;
+	const size_t max_members = max_vals < UINT_MAX ? max_vals : UINT_MAX;
+	if (layouts_cap > max_members / 8) {
+		return NULL;
+	}
+
+	uint members_cap = layouts_cap * 8;
+	size_t vals_size = members_cap * val_size;
+
 	if (arr_init(&schema->fields, fields_cap, sizeof(schema_field_t), alloc) == NULL ||
 	    arr_init(&schema->layouts, layouts_cap, sizeof(schema_layout_t), alloc) == NULL ||
-	    arr_init(&schema->members, layouts_cap * 8, sizeof(schema_member_t), alloc) == NULL ||
-	    buf_init(&schema->vals, layouts_cap * 8 * (sizeof(u64) + sizeof(size_t)), alloc) == NULL ||
+	    arr_init(&schema->members, members_cap, sizeof(schema_member_t), alloc) == NULL ||
+	    buf_init(&schema->vals, vals_size, alloc) == NULL ||
 	    arr_init(&schema->field_maps, layouts_cap, sizeof(field_map_t), alloc) == NULL ||
 	    strvbuf_init(&schema->strs, strs_cap, 16, alloc) == NULL) {
 		schema_free(schema);
@@ -43,16 +55,28 @@ void schema_free(schema_t *schema)
 	strvbuf_free(&schema->strs);
 }
 
+static int schema_field_size_valid(const schema_field_desc_t *field)
+{
+	switch (field->type) {
+	case SCHEMA_TYPE_ENUM:
+	case SCHEMA_TYPE_FLAG:
+		return (field->type == SCHEMA_TYPE_FLAG || field->size <= sizeof(field->vals[0].val)) &&
+		       field->vals_size / sizeof(schema_val_t) <= UINT_MAX;
+	case SCHEMA_TYPE_STR: return 1;
+	default: return field->size <= (SIZE_MAX - 2) / 2;
+	}
+}
+
 int schema_add_fields(schema_t *schema, schema_field_desc_t *fields, size_t size)
 {
-	if (schema == NULL) {
+	if (schema == NULL || size / sizeof(*fields) > UINT_MAX - schema->fields.cnt) {
 		return 1;
 	}
 
 	int ret = 0;
 
 	for (uint i = 0; i < size / sizeof(schema_field_desc_t); i++) {
-		if (fields[i].type == SCHEMA_TYPE_ENUM && fields[i].size > sizeof(fields[i].vals[0].val)) {
+		if (!schema_field_size_valid(&fields[i]) || schema->vals.used > UINT_MAX) {
 			ret = 1;
 			continue;
 		}
@@ -146,59 +170,37 @@ const schema_field_t *schema_get_field(const schema_t *schema, uint field)
 	return f;
 }
 
-int schema_add_layout(schema_t *schema, schema_member_desc_t *members, size_t size, uint *layout)
+static int schema_add_members(schema_t *schema, schema_layout_t *l, const schema_member_desc_t *members, size_t count)
 {
-	if (schema == NULL) {
-		return 1;
-	}
-
-	uint layouts_cnt;
-	schema_layout_t *l = arr_add(&schema->layouts, &layouts_cnt);
-	if (l == NULL) {
-		log_error("cutils.schema", "failed to add layout");
-		return 1;
-	}
-
-	l->members     = schema->members.cnt;
-	l->members_cnt = 0;
-	l->size	       = 0;
-
 	const schema_layout_t *tl = schema_get_layout(schema, 0);
 
-	int ret = 0;
-
-	for (uint i = 0; i < size / sizeof(schema_member_desc_t); i++) {
+	for (size_t i = 0; i < count; i++) {
 		const schema_field_t *f = schema_get_field(schema, members[i].field);
 		if (f == NULL) {
 			log_error("cutils.schema", "invalid field: %d", members[i].field);
-			ret = 1;
-			continue;
+			return 1;
+		}
+
+		size_t size = f->type == SCHEMA_TYPE_STR && members[i].size == 0 ? sizeof(size_t) : members[i].size;
+		if (size > SIZE_MAX - l->size) {
+			return 1;
 		}
 
 		schema_member_t *member = arr_add(&schema->members, NULL);
 		if (member == NULL) {
 			log_error("cutils.schema", "failed to add field");
-			ret = 1;
-			continue;
+			return 1;
 		}
 
 		field_map_t *fm = arr_add(&schema->field_maps, NULL);
 		if (fm == NULL) {
 			log_error("cutils.schema", "failed to add field map");
-			ret = 1;
-			continue;
+			return 1;
 		}
 
-		member->field = members[i].field;
-		member->off   = l->size;
-
-		switch (f->type) {
-		case SCHEMA_TYPE_STR: member->size = members[i].size == 0 ? sizeof(size_t) : members[i].size; break;
-		default: member->size = members[i].size; break;
-		}
-
+		*member = (schema_member_t){.field = members[i].field, .off = l->size, .size = size};
 		l->members_cnt++;
-		l->size += member->size;
+		l->size += size;
 
 		int found = 0;
 		uint id;
@@ -219,11 +221,38 @@ int schema_add_layout(schema_t *schema, schema_member_desc_t *members, size_t si
 		}
 	}
 
+	return 0;
+}
+
+int schema_add_layout(schema_t *schema, schema_member_desc_t *members, size_t size, uint *layout)
+{
+	if (schema == NULL || size / sizeof(*members) > UINT_MAX - schema->members.cnt) {
+		return 1;
+	}
+
+	uint layouts_cnt;
+	schema_layout_t *l = arr_add(&schema->layouts, &layouts_cnt);
+	if (l == NULL) {
+		log_error("cutils.schema", "failed to add layout");
+		return 1;
+	}
+
+	uint maps_cnt = schema->field_maps.cnt;
+
+	*l = (schema_layout_t){.members = schema->members.cnt};
+
+	if (schema_add_members(schema, l, members, size / sizeof(*members))) {
+		arr_reset(&schema->members, l->members);
+		arr_reset(&schema->field_maps, maps_cnt);
+		arr_reset(&schema->layouts, layouts_cnt);
+		return 1;
+	}
+
 	if (layout) {
 		*layout = layouts_cnt;
 	}
 
-	return ret;
+	return 0;
 }
 
 const schema_layout_t *schema_get_layout(const schema_t *schema, uint layout)

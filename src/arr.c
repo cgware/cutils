@@ -1,15 +1,19 @@
 #include "arr.h"
 
+#include "checked_size.h"
 #include "log.h"
 #include "mem.h"
 
+#include <limits.h>
+
 arr_t *arr_init(arr_t *arr, uint cap, size_t size, alloc_t alloc)
 {
-	if (arr == NULL) {
+	size_t bytes;
+	if (arr == NULL || size_mul_checked(cap, size, &bytes)) {
 		return NULL;
 	}
 
-	void *data = alloc_alloc(&alloc, cap * size);
+	void *data = alloc_alloc(&alloc, bytes);
 	if (data == NULL) {
 		log_error("cutils.arr", "failed to allocate memory");
 		return NULL;
@@ -60,18 +64,45 @@ int arr_resize(arr_t *arr, uint cap)
 		return 0;
 	}
 
+	size_t bytes;
+	if (size_mul_checked(cap, arr->size, &bytes)) {
+		return 1;
+	}
+
 	size_t old_size = arr->cap * arr->size;
-	if (alloc_realloc(&arr->alloc, &arr->data, &old_size, cap * arr->size)) {
+	void *data	= arr->data;
+	if (alloc_realloc(&arr->alloc, &data, &old_size, bytes)) {
 		log_error("cutils.arr", "failed to resize array");
 		return 1;
 	}
 
-	arr->cap = cap;
+	arr->data = data;
+	arr->cap  = cap;
 
 	return 0;
 }
 
-#define MAX(a, b) ((a) > (b) ? (a) : (b))
+static int arr_reserve_additional(arr_t *arr, uint count)
+{
+	if (arr->cnt > arr->cap || count > UINT_MAX - arr->cnt) {
+		return 1;
+	}
+
+	uint required = arr->cnt + count;
+	if (required <= arr->cap) {
+		return 0;
+	}
+
+	uint cap = arr->cap ? arr->cap : 1;
+	while (cap < required) {
+		if (cap > UINT_MAX / 2) {
+			return 1;
+		}
+		cap *= 2;
+	}
+
+	return arr_resize(arr, cap);
+}
 
 void *arr_add(arr_t *arr, uint *id)
 {
@@ -79,7 +110,7 @@ void *arr_add(arr_t *arr, uint *id)
 		return NULL;
 	}
 
-	if (arr->cnt >= arr->cap && arr_resize(arr, MAX(1, arr->cap * 2))) {
+	if (arr_reserve_additional(arr, 1)) {
 		log_error("cutils.arr", "failed to add element");
 		return NULL;
 	}
@@ -116,9 +147,7 @@ void *arr_set(arr_t *arr, uint id, const void *value)
 		return NULL;
 	}
 
-	if (value) {
-		mem_copy(dst, arr->size, value, arr->size);
-	}
+	mem_copy(dst, arr->size, value, arr->size);
 
 	return dst;
 }
@@ -190,7 +219,7 @@ int arr_find_cmp(const arr_t *arr, const void *value, arr_cmp_cb cb, const void 
 
 arr_t *arr_add_all(arr_t *arr, const arr_t *src)
 {
-	if (arr == NULL || src == NULL || arr->cap - arr->cnt < src->cnt || arr->size != src->size) {
+	if (arr == NULL || src == NULL || arr->cnt > arr->cap || src->cnt > arr->cap - arr->cnt || arr->size != src->size) {
 		return NULL;
 	}
 
@@ -201,9 +230,26 @@ arr_t *arr_add_all(arr_t *arr, const arr_t *src)
 	return arr;
 }
 
+static uint arr_count_new(const arr_t *arr, const arr_t *src)
+{
+	uint count   = 0;
+	arr_t prefix = *src;
+	for (prefix.cnt = 0; prefix.cnt < src->cnt; prefix.cnt++) {
+		const void *value = arr_get(src, prefix.cnt);
+		if (arr_find(arr, value, NULL) && arr_find(&prefix, value, NULL)) {
+			count++;
+		}
+	}
+	return count;
+}
+
 arr_t *arr_add_unique(arr_t *arr, const arr_t *src)
 {
-	if (arr == NULL || src == NULL || arr->size != src->size) {
+	if (arr == NULL || src == NULL || arr->size != src->size || arr->cnt > arr->cap) {
+		return NULL;
+	}
+
+	if (src->cnt > 1 && src->cnt > arr->cap - arr->cnt && arr_reserve_additional(arr, arr_count_new(arr, src))) {
 		return NULL;
 	}
 
@@ -216,13 +262,18 @@ arr_t *arr_add_unique(arr_t *arr, const arr_t *src)
 	return arr;
 }
 
-arr_t *arr_merge_all(arr_t *arr, const arr_t *arr1, const arr_t *arr2)
+static arr_t *arr_merge_init(arr_t *arr, const arr_t *arr1, const arr_t *arr2)
 {
-	if (arr1 == NULL || arr2 == NULL || arr1->size != arr2->size) {
+	if (arr1 == NULL || arr2 == NULL || arr1->size != arr2->size || arr2->cnt > UINT_MAX - arr1->cnt) {
 		return NULL;
 	}
 
-	if (arr_init(arr, arr1->cnt + arr2->cnt, arr1->size, arr1->alloc) == NULL) {
+	return arr_init(arr, arr1->cnt + arr2->cnt, arr1->size, arr1->alloc);
+}
+
+arr_t *arr_merge_all(arr_t *arr, const arr_t *arr1, const arr_t *arr2)
+{
+	if (arr_merge_init(arr, arr1, arr2) == NULL) {
 		return NULL;
 	}
 
@@ -234,11 +285,7 @@ arr_t *arr_merge_all(arr_t *arr, const arr_t *arr1, const arr_t *arr2)
 
 arr_t *arr_merge_unique(arr_t *arr, const arr_t *arr1, const arr_t *arr2)
 {
-	if (arr1 == NULL || arr2 == NULL || arr1->size != arr2->size) {
-		return NULL;
-	}
-
-	if (arr_init(arr, arr1->cnt + arr2->cnt, arr1->size, arr1->alloc) == NULL) {
+	if (arr_merge_init(arr, arr1, arr2) == NULL) {
 		return NULL;
 	}
 
@@ -250,22 +297,14 @@ arr_t *arr_merge_unique(arr_t *arr, const arr_t *arr1, const arr_t *arr2)
 
 arr_t *arr_sort(arr_t *arr, arr_cmp_cb cb, const void *priv)
 {
-	if (arr == NULL) {
-		return NULL;
-	}
-
-	if (cb == NULL) {
+	if (arr == NULL || cb == NULL || arr->data == NULL) {
 		return arr;
 	}
 
-	void *v1;
-	uint i = 0;
-	arr_foreach(arr, i, v1)
-	{
-		void *v2;
-		uint j = i + 1;
-		arr_foreach(arr, j, v2)
-		{
+	for (uint i = 0; i < arr->cnt; i++) {
+		void *v1 = arr_get(arr, i);
+		for (uint j = i + 1; j < arr->cnt; j++) {
+			void *v2 = arr_get(arr, j);
 			if (cb(v1, v2, priv) > 0) {
 				mem_swap(v1, v2, arr->size);
 			}
@@ -277,16 +316,13 @@ arr_t *arr_sort(arr_t *arr, arr_cmp_cb cb, const void *priv)
 
 size_t arr_print(const arr_t *arr, arr_print_cb cb, dst_t dst, const void *priv)
 {
-	if (arr == NULL || cb == NULL) {
+	if (arr == NULL || cb == NULL || arr->data == NULL) {
 		return 0;
 	}
 
 	size_t off = dst.off;
-	void *value;
-	uint i = 0;
-	arr_foreach(arr, i, value)
-	{
-		dst.off += cb(value, dst, priv);
+	for (uint i = 0; i < arr->cnt; i++) {
+		dst.off += cb(arr_get(arr, i), dst, priv);
 	}
 
 	return dst.off - off;

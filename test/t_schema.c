@@ -5,6 +5,8 @@
 #include "test.h"
 #include "test_alloc.h"
 
+#include <limits.h>
+
 TEST(schema_init_free)
 {
 	START;
@@ -19,6 +21,31 @@ TEST(schema_init_free)
 
 	schema_free(&schema);
 	schema_free(NULL);
+
+	END;
+}
+
+TEST(schema_init_capacity_overflow)
+{
+	START;
+
+	test_alloc_t pool;
+	test_alloc_init(&pool, NULL, 0);
+	schema_t schema = {0};
+	EXPECT_NULL(schema_init(&schema, 1, UINT_MAX / 8 + 1, 1, pool.alloc));
+	EXPECT_EQ(pool.calls, 0u);
+
+#if SIZE_MAX == UINT_MAX
+	const uint max_layouts = SIZE_MAX / (sizeof(u64) + sizeof(size_t)) / 8;
+	EXPECT_NULL(schema_init(&schema, 1, max_layouts + 1, 1, pool.alloc));
+	EXPECT_EQ(pool.calls, 0u);
+#else
+	const uint max_layouts = UINT_MAX / 8;
+#endif
+
+	pool.fail_at = 1;
+	EXPECT_NULL(schema_init(&schema, 1, max_layouts, 1, pool.alloc));
+	EXPECT_EQ(pool.calls, 1u);
 
 	END;
 }
@@ -90,6 +117,61 @@ TEST(schema_add_fields)
 
 	END;
 }
+
+TEST(schema_add_fields_count_overflow)
+{
+	START;
+
+	schema_t schema		  = {.fields.cnt = UINT_MAX};
+	schema_field_desc_t field = {.name = STRV("field"), .size = 1, .type = SCHEMA_TYPE_INT};
+	EXPECT_NE(schema_add_fields(&schema, &field, sizeof(field)), 0);
+	EXPECT_EQ(schema.fields.cnt, UINT_MAX);
+	EXPECT_EQ(schema.strs.used, 0u);
+
+	END;
+}
+
+TEST(schema_add_fields_size_overflow)
+{
+	START;
+
+	schema_t schema = {0};
+	REQUIRE_OK(schema_init(&schema, 1, 1, 1, ALLOC_STD) == NULL);
+	schema_field_desc_t field = {.name = STRV("field"), .size = SIZE_MAX / 2, .type = SCHEMA_TYPE_INT};
+	EXPECT_NE(schema_add_fields(&schema, &field, sizeof(field)), 0);
+	EXPECT_EQ(schema.fields.cnt, 0u);
+	EXPECT_EQ(schema.strs.used, 0u);
+	schema_free(&schema);
+
+	END;
+}
+
+#if SIZE_MAX > UINT_MAX
+TEST(schema_add_fields_value_overflow)
+{
+	START;
+
+	schema_t schema = {0};
+	REQUIRE_OK(schema_init(&schema, 1, 1, 1, ALLOC_STD) == NULL);
+	schema_val_t val	  = {1, STRV("one")};
+	schema_field_desc_t field = {STRV("field"), sizeof(val.val), SCHEMA_TYPE_ENUM, &val, ((size_t)UINT_MAX + 1) * sizeof(val)};
+	EXPECT_NE(schema_add_fields(&schema, &field, sizeof(field)), 0);
+	EXPECT_EQ(schema.fields.cnt, 0u);
+	EXPECT_EQ(schema.strs.used, 0u);
+	EXPECT_EQ(schema.vals.used, 0u);
+
+	field.vals_size	 = sizeof(val);
+	schema.vals.used = (size_t)UINT_MAX + 1;
+	EXPECT_NE(schema_add_fields(&schema, &field, sizeof(field)), 0);
+	EXPECT_EQ(schema.fields.cnt, 0u);
+	EXPECT_EQ(schema.strs.used, 0u);
+	EXPECT_EQ(schema.vals.used, (size_t)UINT_MAX + 1);
+	schema.vals.used = 0;
+	schema_free(&schema);
+
+	END;
+}
+#endif
 
 TEST(schema_add_fields_str)
 {
@@ -213,6 +295,77 @@ TEST(schema_add_layout)
 	mem_oom(0);
 	EXPECT_EQ(schema_add_layout(&schema, members, sizeof(members), &layout), 0);
 
+	schema_free(&schema);
+
+	END;
+}
+
+TEST(schema_add_layout_count_overflow)
+{
+	START;
+
+	test_alloc_t pool;
+	test_alloc_init(&pool, NULL, 0);
+	schema_t schema		    = {.members.cnt = UINT_MAX, .layouts.alloc = pool.alloc};
+	schema_member_desc_t member = {0, 1};
+	uint layout		    = 42;
+	EXPECT_NE(schema_add_layout(&schema, &member, sizeof(member), &layout), 0);
+	EXPECT_EQ(layout, 42u);
+	EXPECT_EQ(pool.calls, 0u);
+	EXPECT_EQ(schema.members.cnt, UINT_MAX);
+	EXPECT_EQ(schema.layouts.cnt, 0u);
+	EXPECT_EQ(schema.field_maps.cnt, 0u);
+
+	END;
+}
+
+TEST(schema_add_layout_string_sizes)
+{
+	START;
+
+	schema_t schema = {0};
+	REQUIRE_OK(schema_init(&schema, 2, 1, 2, ALLOC_STD) == NULL);
+	schema_field_desc_t fields[] = {
+		{.name = STRV("name"), .type = SCHEMA_TYPE_STR},
+		{.name = STRV("code"), .type = SCHEMA_TYPE_STR},
+	};
+	REQUIRE_OK(schema_add_fields(&schema, fields, sizeof(fields)));
+
+	schema_member_desc_t members[] = {{0, 0}, {1, 3}};
+	uint layout;
+	REQUIRE_OK(schema_add_layout(&schema, members, sizeof(members), &layout));
+	const schema_member_t *name = schema_get_member(&schema, layout, 0);
+	const schema_member_t *code = schema_get_member(&schema, layout, 1);
+	REQUIRE_OK(name == NULL || code == NULL);
+	EXPECT_EQ(name->size, sizeof(size_t));
+	EXPECT_EQ(code->off, sizeof(size_t));
+	EXPECT_EQ(code->size, 3u);
+	EXPECT_EQ(schema_get_layout(&schema, layout)->size, sizeof(size_t) + 3);
+	schema_free(&schema);
+
+	END;
+}
+
+TEST(schema_add_layout_size_overflow)
+{
+	START;
+
+	schema_t schema = {0};
+	REQUIRE_OK(schema_init(&schema, 1, 1, 1, ALLOC_STD) == NULL);
+	schema_field_desc_t field = {.name = STRV("field"), .size = 1, .type = SCHEMA_TYPE_INT};
+	REQUIRE_OK(schema_add_fields(&schema, &field, sizeof(field)));
+	schema_member_desc_t members[] = {{0, 1}, {0, SIZE_MAX}};
+	uint layout		       = 42;
+	EXPECT_NE(schema_add_layout(&schema, members, sizeof(members), &layout), 0);
+	EXPECT_EQ(layout, 42u);
+	EXPECT_EQ(schema.layouts.cnt, 0u);
+	EXPECT_EQ(schema.members.cnt, 0u);
+	EXPECT_EQ(schema.field_maps.cnt, 0u);
+
+	members[1].size = 1;
+	REQUIRE_OK(schema_add_layout(&schema, members, sizeof(members), &layout));
+	EXPECT_EQ(layout, 0u);
+	EXPECT_EQ(schema_get_layout(&schema, layout)->size, 2u);
 	schema_free(&schema);
 
 	END;
@@ -480,6 +633,10 @@ TEST(schema_print_val_enum)
 	EXPECT_EQ(schema_print_val(&schema, layout, 0, &val, DST_BUF(buf)), 4);
 	EXPECT_STR(buf, "val1");
 
+	val = 2;
+	EXPECT_EQ(schema_print_val(&schema, layout, 0, &val, DST_BUF(buf)), 10);
+	EXPECT_STR(buf, "0x00000002");
+
 	schema_free(&schema);
 
 	END;
@@ -553,13 +710,22 @@ STEST(schema)
 	SSTART;
 
 	RUN(schema_init_free);
+	RUN(schema_init_capacity_overflow);
 	RUN(schema_init_allocation_failure);
 	RUN(schema_add_fields);
+	RUN(schema_add_fields_count_overflow);
+	RUN(schema_add_fields_size_overflow);
+#if SIZE_MAX > UINT_MAX
+	RUN(schema_add_fields_value_overflow);
+#endif
 	RUN(schema_add_fields_str);
 	RUN(schema_add_fields_enum);
 	RUN(schema_add_fields_flag);
 	RUN(schema_get_field);
 	RUN(schema_add_layout);
+	RUN(schema_add_layout_count_overflow);
+	RUN(schema_add_layout_string_sizes);
+	RUN(schema_add_layout_size_overflow);
 	RUN(schema_get_layout);
 	RUN(schema_map_layout_drop);
 	RUN(schema_get_member);

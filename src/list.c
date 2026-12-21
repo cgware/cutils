@@ -14,10 +14,6 @@ list_t *list_init(list_t *list, uint cap, size_t size, alloc_t alloc)
 	}
 
 	size_t stride = sizeof(list_node_header_t) + (size + alignment - 1) / alignment * alignment;
-	if (cap > SIZE_MAX / stride) {
-		return NULL;
-	}
-
 	return arr_init(list, cap, stride, alloc);
 }
 
