@@ -3,6 +3,7 @@
 #include "log.h"
 #include "mem.h"
 #include "test.h"
+#include "test_alloc.h"
 
 TEST(strbuf_init_free)
 {
@@ -27,6 +28,37 @@ TEST(strbuf_init_free)
 	EXPECT_NULL(strbuf.buf.data);
 	EXPECT_EQ(strbuf.buf.size, 0);
 	EXPECT_EQ(strbuf.buf.used, 0);
+
+	END;
+}
+
+TEST(strbuf_init_allocation_failure)
+{
+	START;
+
+	test_alloc_slot_t slots[TEST_ALLOC_SLOTS(1024)];
+	test_alloc_t pool;
+	test_alloc_init(&pool, slots, sizeof(slots) / sizeof(*slots));
+	strbuf_t strbuf = {0};
+
+	EXPECT_PTR(strbuf_init(&strbuf, 1, 8, pool.alloc), &strbuf);
+	size_t calls = pool.calls;
+	EXPECT(calls > 0);
+	strbuf_free(&strbuf);
+	EXPECT(test_alloc_clean(&pool));
+
+	for (size_t i = 1; i <= calls; i++) {
+		pool.fail_at = pool.calls + i;
+		EXPECT_NULL(strbuf_init(&strbuf, 1, 8, pool.alloc));
+		EXPECT_NULL(strbuf.buf.data);
+		EXPECT_NULL(strbuf.off.data);
+		EXPECT(test_alloc_clean(&pool));
+
+		pool.fail_at = 0;
+		EXPECT_PTR(strbuf_init(&strbuf, 1, 8, pool.alloc), &strbuf);
+		strbuf_free(&strbuf);
+		EXPECT(test_alloc_clean(&pool));
+	}
 
 	END;
 }
@@ -314,6 +346,7 @@ STEST(strbuf)
 	SSTART;
 
 	RUN(strbuf_init_free);
+	RUN(strbuf_init_allocation_failure);
 	RUN(strbuf_reset);
 	RUN(strbuf_add);
 	RUN(strbuf_add_off);

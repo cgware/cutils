@@ -14,12 +14,15 @@ schema_t *schema_init(schema_t *schema, uint fields_cap, uint layouts_cap, uint 
 		return NULL;
 	}
 
+	*schema = (schema_t){0};
+
 	if (arr_init(&schema->fields, fields_cap, sizeof(schema_field_t), alloc) == NULL ||
 	    arr_init(&schema->layouts, layouts_cap, sizeof(schema_layout_t), alloc) == NULL ||
 	    arr_init(&schema->members, layouts_cap * 8, sizeof(schema_member_t), alloc) == NULL ||
 	    buf_init(&schema->vals, layouts_cap * 8 * (sizeof(u64) + sizeof(size_t)), alloc) == NULL ||
 	    arr_init(&schema->field_maps, layouts_cap, sizeof(field_map_t), alloc) == NULL ||
 	    strvbuf_init(&schema->strs, strs_cap, 16, alloc) == NULL) {
+		schema_free(schema);
 		return NULL;
 	}
 

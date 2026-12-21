@@ -3,6 +3,7 @@
 #include "log.h"
 #include "mem.h"
 #include "test.h"
+#include "test_alloc.h"
 
 TEST(schema_init_free)
 {
@@ -18,6 +19,41 @@ TEST(schema_init_free)
 
 	schema_free(&schema);
 	schema_free(NULL);
+
+	END;
+}
+
+TEST(schema_init_allocation_failure)
+{
+	START;
+
+	test_alloc_slot_t slots[TEST_ALLOC_SLOTS(1024)];
+	test_alloc_t pool;
+	test_alloc_init(&pool, slots, sizeof(slots) / sizeof(*slots));
+	schema_t schema = {0};
+
+	EXPECT_PTR(schema_init(&schema, 1, 1, 1, pool.alloc), &schema);
+	size_t calls = pool.calls;
+	EXPECT(calls > 0);
+	schema_free(&schema);
+	EXPECT(test_alloc_clean(&pool));
+
+	for (size_t i = 1; i <= calls; i++) {
+		pool.fail_at = pool.calls + i;
+		EXPECT_NULL(schema_init(&schema, 1, 1, 1, pool.alloc));
+		EXPECT_NULL(schema.fields.data);
+		EXPECT_NULL(schema.layouts.data);
+		EXPECT_NULL(schema.members.data);
+		EXPECT_NULL(schema.vals.data);
+		EXPECT_NULL(schema.field_maps.data);
+		EXPECT_NULL(schema.strs.data);
+		EXPECT(test_alloc_clean(&pool));
+
+		pool.fail_at = 0;
+		EXPECT_PTR(schema_init(&schema, 1, 1, 1, pool.alloc), &schema);
+		schema_free(&schema);
+		EXPECT(test_alloc_clean(&pool));
+	}
 
 	END;
 }
@@ -517,6 +553,7 @@ STEST(schema)
 	SSTART;
 
 	RUN(schema_init_free);
+	RUN(schema_init_allocation_failure);
 	RUN(schema_add_fields);
 	RUN(schema_add_fields_str);
 	RUN(schema_add_fields_enum);

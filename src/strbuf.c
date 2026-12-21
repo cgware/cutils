@@ -8,8 +8,11 @@ strbuf_t *strbuf_init(strbuf_t *buf, uint cap, size_t len, alloc_t alloc)
 		return NULL;
 	}
 
+	*buf = (strbuf_t){0};
+
 	if (strvbuf_init(&buf->buf, cap, len, alloc) == NULL || arr_init(&buf->off, cap, sizeof(size_t), alloc) == NULL) {
-		log_error("cutils.strbuf", "failed to intialize buffer or array");
+		log_error("cutils.strbuf", "failed to initialize buffer or array");
+		strbuf_free(buf);
 		return NULL;
 	}
 
