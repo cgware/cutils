@@ -2,6 +2,8 @@
 
 #include "mem.h"
 
+#include <limits.h>
+
 strv_t strv_cstr(const char *cstr)
 {
 	if (cstr == NULL) {
@@ -136,34 +138,37 @@ size_t strv_cspan(strv_t str, strv_t reject)
 
 int strv_to_int(strv_t str, int *res)
 {
-	if (str.data == NULL || str.len < 1) {
+	if (str.data == NULL || str.len == 0) {
 		return 1;
 	}
 
-	int ret	 = 1;
-	int sign = 1;
-	size_t i = 0;
-	int acc	 = 0;
-
-	if (str.data[0] == '-') {
-		sign = -1;
-		i++;
+	int negative = str.data[0] == '-';
+	size_t i     = negative ? 1 : 0;
+	if (i == str.len) {
+		return 1;
 	}
 
+	/* Accumulate negatively so INT_MIN never needs a positive counterpart. */
+	int limit = negative ? INT_MIN : -INT_MAX;
+	int acc	  = 0;
 	for (; i < str.len; i++) {
 		if (str.data[i] < '0' || '9' < str.data[i]) {
 			return 1;
 		}
 
-		acc = acc * 10 + (str.data[i] - '0');
-		ret = 0;
+		int digit = str.data[i] - '0';
+		if (acc < (limit + digit) / 10) {
+			return 1;
+		}
+
+		acc = acc * 10 - digit;
 	}
 
-	if (res) {
-		*res = sign * acc;
+	if (res != NULL) {
+		*res = negative ? acc : -acc;
 	}
 
-	return ret;
+	return 0;
 }
 
 int strv_lsplit(strv_t str, char c, strv_t *l, strv_t *r)

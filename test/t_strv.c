@@ -4,6 +4,8 @@
 #include "mem.h"
 #include "test.h"
 
+#include <limits.h>
+
 TEST(strv_cstr)
 {
 	START;
@@ -151,6 +153,43 @@ TEST(strv_to_int)
 	EXPECT_EQ(res, 1);
 	EXPECT_EQ(strv_to_int(STRV("19"), &res), 0);
 	EXPECT_EQ(res, 19);
+	EXPECT_EQ(strv_to_int(STRV("-"), &res), 1);
+	EXPECT_EQ(strv_to_int(STRV("+1"), &res), 1);
+	EXPECT_EQ(strv_to_int(STRV("12x"), &res), 1);
+	EXPECT_EQ(res, 19);
+	EXPECT_EQ(strv_to_int(STRV("-000"), &res), 0);
+	EXPECT_EQ(res, 0);
+	EXPECT_EQ(strv_to_int(STRVN("123x", 3), NULL), 0);
+	END;
+}
+
+TEST(strv_to_int_limits)
+{
+	START;
+
+	char buf[sizeof(int) * CHAR_BIT + 2];
+	int res	   = 0;
+	size_t len = dputf(DST_BUF(buf), "%d", INT_MAX);
+	EXPECT_EQ(strv_to_int(STRVN(buf, len), &res), 0);
+	EXPECT_EQ(res, INT_MAX);
+
+	len = dputf(DST_BUF(buf), "%d", INT_MIN);
+	EXPECT_EQ(strv_to_int(STRVN(buf, len), &res), 0);
+	EXPECT_EQ(res, INT_MIN);
+
+	res = 17;
+	len = dputf(DST_BUF(buf), "%u", INT_MAX + 1u);
+	EXPECT_EQ(strv_to_int(STRVN(buf, len), &res), 1);
+	EXPECT_EQ(res, 17);
+	EXPECT_EQ(strv_to_int(STRVN(buf, len), NULL), 1);
+
+	len = dputf(DST_BUF(buf), "-%u", -(INT_MIN + 1) + 2u);
+	EXPECT_EQ(strv_to_int(STRVN(buf, len), &res), 1);
+	EXPECT_EQ(res, 17);
+
+	len = dputf(DST_BUF(buf), "%d0", INT_MAX);
+	EXPECT_EQ(strv_to_int(STRVN(buf, len), &res), 1);
+	EXPECT_EQ(res, 17);
 	END;
 }
 
@@ -244,6 +283,7 @@ STEST(strv)
 	RUN(strv_span);
 	RUN(strv_cspan);
 	RUN(strv_to_int);
+	RUN(strv_to_int_limits);
 	RUN(strv_lsplit);
 	RUN(strv_rsplit);
 	RUN(strv_print);
