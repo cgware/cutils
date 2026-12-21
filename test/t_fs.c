@@ -1,10 +1,9 @@
 #include "fs.h"
 
-#include "cerr.h"
 #include "log.h"
 #include "mem.h"
-#include "platform.h"
 #include "test.h"
+#include "test_alloc.h"
 
 #ifdef C_LINUX
 	#include <dirent.h>
@@ -1847,35 +1846,147 @@ TEST(fs_rmpath)
 {
 	START;
 
-	fs_t fs	 = {0};
 	fs_t vfs = {0};
-
-	fs_init(&fs, 0, 0, ALLOC_STD);
-	fs_init(&vfs, 5, 1, ALLOC_STD);
+	REQUIRE_OK(fs_init(&vfs, 6, 1, ALLOC_STD) == NULL);
 
 	EXPECT_EQ(fs_rmpath(NULL, STRV_NULL, STRV_NULL), CERR_VAL);
 
 	log_set_quiet(0, 1);
-	EXPECT_EQ(fs_rmpath(&fs, STRV(TEST_DIR), STRV("a/b/c")), CERR_NOT_FOUND);
 	EXPECT_EQ(fs_rmpath(&vfs, STRV(TEST_DIR), STRV("a/b/c")), CERR_NOT_FOUND);
 	log_set_quiet(0, 0);
 
-	fs_mkdir(&fs, STRV(TEST_DIR));
-	fs_mkdir(&vfs, STRV(TEST_DIR));
+	REQUIRE_OK(fs_mkdir(&vfs, STRV(TEST_DIR)));
+	REQUIRE_OK(fs_mkpath(&vfs, STRV(TEST_DIR), STRV("a/b/c")));
+	REQUIRE_OK(fs_mkfile(&vfs, STRV(TEST_DIR "/a/b/c/" TEST_FILE)));
+	REQUIRE_OK(fs_mkfile(&vfs, STRV(TEST_DIR "/a/file")));
 
-	fs_mkpath(&fs, STRV(TEST_DIR), STRV("a/b/c"));
-	fs_mkpath(&vfs, STRV(TEST_DIR), STRV("a/b/c"));
+	EXPECT_EQ(fs_rmpath(&vfs, STRV(TEST_DIR), STRV("a/b/c/")), CERR_OK);
+	EXPECT(fs_isdir(&vfs, STRV(TEST_DIR)));
+	EXPECT(!fs_isdir(&vfs, STRV(TEST_DIR "/a")));
+	EXPECT(!fs_isdir(&vfs, STRV(TEST_DIR "/a/b")));
+	EXPECT(!fs_isdir(&vfs, STRV(TEST_DIR "/a/b/c")));
+	EXPECT(!fs_isfile(&vfs, STRV(TEST_DIR "/a/b/c/" TEST_FILE)));
+	EXPECT(!fs_isfile(&vfs, STRV(TEST_DIR "/a/file")));
+	fs_free(&vfs);
 
-	fs_mkfile(&fs, STRV(TEST_DIR "/a/b/c/" TEST_FILE));
-	fs_mkfile(&vfs, STRV(TEST_DIR "/a/b/c/" TEST_FILE));
+	END;
+}
 
-	EXPECT_EQ(fs_rmpath(&fs, STRV(TEST_DIR), STRV("a/b/c")), CERR_OK);
-	EXPECT_EQ(fs_rmpath(&vfs, STRV(TEST_DIR), STRV("a/b/c")), CERR_OK);
+TEST(fs_rmpath_invalid_path)
+{
+	START;
 
-	fs_rmdir(&fs, STRV(TEST_DIR));
-	fs_rmdir(&vfs, STRV(TEST_DIR));
+	fs_t vfs = {0};
+	REQUIRE_OK(fs_init(&vfs, 2, 1, ALLOC_STD) == NULL);
+	REQUIRE_OK(fs_mkdir(&vfs, STRV("base")));
+	REQUIRE_OK(fs_mkfile(&vfs, STRV("base/keep")));
 
-	fs_free(&fs);
+	char path[C_MAX_PATH];
+	mem_set(path, 'x', sizeof(path));
+	EXPECT_EQ(fs_rmpath(&vfs, STRV("base"), STRVN(path, sizeof(path))), CERR_VAL);
+	EXPECT_EQ(fs_rmpath(&vfs, STRV("base"), STRVN(path, sizeof(path) - 1)), CERR_VAL);
+	EXPECT_EQ(fs_rmpath(&vfs, STRV("base"), STRV_NULL), CERR_OK);
+	EXPECT(fs_isdir(&vfs, STRV("base")));
+	EXPECT(fs_isfile(&vfs, STRV("base/keep")));
+	fs_free(&vfs);
+
+	END;
+}
+
+TEST(fs_rmpath_list_error)
+{
+	START;
+
+	fs_t vfs = {0};
+	REQUIRE_OK(fs_init(&vfs, 2, 1, ALLOC_STD) == NULL);
+	REQUIRE_OK(fs_mkdir(&vfs, STRV("dir")));
+	REQUIRE_OK(fs_mkfile(&vfs, STRV("dir/file")));
+
+	log_set_quiet(0, 1);
+	EXPECT_EQ(fs_rmpath(&vfs, STRV_NULL, STRV("dir/missing")), CERR_NOT_FOUND);
+	EXPECT_EQ(fs_rmpath(&vfs, STRV_NULL, STRV("dir/file")), CERR_TYPE);
+	log_set_quiet(0, 0);
+	EXPECT(fs_isdir(&vfs, STRV("dir")));
+	EXPECT(fs_isfile(&vfs, STRV("dir/file")));
+	fs_free(&vfs);
+
+	END;
+}
+
+TEST(fs_rmpath_alloc_failure)
+{
+	START;
+
+	test_alloc_slot_t slots[TEST_ALLOC_SLOTS(4096)];
+	test_alloc_t pool;
+	test_alloc_init(&pool, slots, sizeof(slots) / sizeof(*slots));
+	fs_t vfs = {0};
+	REQUIRE_OK(fs_init(&vfs, 6, 1, pool.alloc) == NULL);
+	REQUIRE_OK(fs_mkdir(&vfs, STRV("dir")));
+	REQUIRE_OK(fs_mkfile(&vfs, STRV("dir/a")));
+	REQUIRE_OK(fs_mkfile(&vfs, STRV("dir/b")));
+	REQUIRE_OK(fs_mkfile(&vfs, STRV("dir/c")));
+	REQUIRE_OK(fs_mkfile(&vfs, STRV("dir/d")));
+	REQUIRE_OK(fs_mkfile(&vfs, STRV("dir/e")));
+
+	size_t live = pool.live_count;
+	for (size_t i = 1; i <= 3; i++) {
+		pool.fail_at = pool.calls + i;
+		log_set_quiet(0, 1);
+		EXPECT_EQ(fs_rmpath(&vfs, STRV_NULL, STRV("dir")), CERR_MEM);
+		log_set_quiet(0, 0);
+		EXPECT_EQ(pool.live_count, live);
+		EXPECT(fs_isfile(&vfs, STRV("dir/a")));
+		EXPECT(fs_isfile(&vfs, STRV("dir/e")));
+	}
+
+	pool.fail_at = 0;
+	EXPECT_EQ(fs_rmpath(&vfs, STRV_NULL, STRV("dir")), CERR_OK);
+	EXPECT(!fs_isdir(&vfs, STRV("dir")));
+	fs_free(&vfs);
+	EXPECT(test_alloc_clean(&pool));
+
+	END;
+}
+
+TEST(fs_rmpath_file_error)
+{
+	START;
+
+	fs_t vfs = {0};
+	REQUIRE_OK(fs_init(&vfs, 3, 1, ALLOC_STD) == NULL);
+	REQUIRE_OK(fs_mkdir(&vfs, STRV("dir")));
+	REQUIRE_OK(fs_mkfile(&vfs, STRV("dir//a")));
+	REQUIRE_OK(fs_mkfile(&vfs, STRV("dir/b")));
+
+	log_set_quiet(0, 1);
+	EXPECT_EQ(fs_rmpath(&vfs, STRV_NULL, STRV("dir")), CERR_NOT_FOUND);
+	log_set_quiet(0, 0);
+	EXPECT(fs_isfile(&vfs, STRV("dir//a")));
+	EXPECT(fs_isfile(&vfs, STRV("dir/b")));
+	fs_free(&vfs);
+
+	END;
+}
+
+TEST(fs_rmpath_not_empty)
+{
+	START;
+
+	fs_t vfs = {0};
+	REQUIRE_OK(fs_init(&vfs, 5, 1, ALLOC_STD) == NULL);
+	REQUIRE_OK(fs_mkdir(&vfs, STRV("dir")));
+	REQUIRE_OK(fs_mkdir(&vfs, STRV("dir/sub")));
+	REQUIRE_OK(fs_mkdir(&vfs, STRV("dir/sub/other")));
+	REQUIRE_OK(fs_mkfile(&vfs, STRV("dir/sub/file")));
+	REQUIRE_OK(fs_mkfile(&vfs, STRV("dir/keep")));
+
+	log_set_quiet(0, 1);
+	EXPECT_EQ(fs_rmpath(&vfs, STRV_NULL, STRV("dir/sub")), CERR_NOT_EMPTY);
+	log_set_quiet(0, 0);
+	EXPECT(!fs_isfile(&vfs, STRV("dir/sub/file")));
+	EXPECT(fs_isdir(&vfs, STRV("dir/sub/other")));
+	EXPECT(fs_isfile(&vfs, STRV("dir/keep")));
 	fs_free(&vfs);
 
 	END;
@@ -2451,6 +2562,11 @@ STEST(fs)
 	RUN(fs_rmfile_dir);
 	RUN(fs_rmfile_not_found);
 	RUN(fs_rmpath);
+	RUN(fs_rmpath_invalid_path);
+	RUN(fs_rmpath_list_error);
+	RUN(fs_rmpath_alloc_failure);
+	RUN(fs_rmpath_file_error);
+	RUN(fs_rmpath_not_empty);
 	RUN(fs_dir_mk_is_rm);
 	RUN(fs_file_mk_is_rm);
 	RUN(fs_resolve);

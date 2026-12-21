@@ -2,7 +2,6 @@
 
 #include "cfs.h"
 #include "log.h"
-#include "path.h"
 
 typedef cerr_t (*fs_open_fn)(fs_t *fs, strv_t path, const char *mode, void **file);
 typedef cerr_t (*fs_close_fn)(fs_t *fs, void *file);
@@ -1000,52 +999,78 @@ int fs_rmfile(fs_t *fs, strv_t path)
 	return err;
 }
 
-int fs_rmpath(fs_t *fs, strv_t base, strv_t path)
+static int fs_remove_dir(fs_t *fs, path_t *dir, strbuf_t *files)
 {
-	path_t buf = {0};
-	if (fs == NULL || path_init(&buf, base) == NULL) {
-		return CERR_VAL;
-	}
-
-	cerr_t err;
-	if (base.data && !fs_isdir(fs, base)) {
-		err = CERR_NOT_FOUND;
-		log_error("cutils.file", "failed to remove path: %s: \"%s\"", cerr_str(err), buf.data);
+	int err = fs_lsfile(fs, STRVS(*dir), files);
+	if (err) {
 		return err;
 	}
 
-	size_t base_len = buf.len;
+	size_t len = dir->len;
+	uint i	   = 0;
+	strv_t file;
+	strbuf_foreach(files, i, file)
+	{
+		if (path_push(dir, file) == NULL) {
+			return CERR_VAL;
+		}
 
+		err = fs_rmfile(fs, STRVS(*dir));
+		if (err) {
+			return err;
+		}
+
+		path_set_len(dir, len);
+	}
+
+	return fs_rmdir(fs, STRVS(*dir));
+}
+
+int fs_rmpath(fs_t *fs, strv_t base, strv_t path)
+{
+	path_t buf = {0};
 	path_t dir = {0};
-	path_init(&dir, path);
-	path = STRVS(dir);
+	if (fs == NULL || path_init(&buf, base) == NULL || path_init(&dir, path) == NULL) {
+		return CERR_VAL;
+	}
+
+	if (base.data && !fs_isdir(fs, base)) {
+		log_error("cutils.file", "failed to remove path: %s: \"%s\"", cerr_str(CERR_NOT_FOUND), buf.data);
+		return CERR_NOT_FOUND;
+	}
+
+	if (dir.len == 0) {
+		return CERR_OK;
+	}
+
+	size_t base_len = buf.len;
+	if (path_push(&buf, STRVS(dir)) == NULL) {
+		return CERR_VAL;
+	}
 
 	strbuf_t files = {0};
-	strbuf_init(&files, 4, 8, fs->alloc);
+	if (strbuf_init(&files, 4, 8, fs->alloc) == NULL) {
+		return CERR_MEM;
+	}
 
-	while (path.len > 0) {
-		path_push(&buf, path);
-		size_t path_len = buf.len;
-		if (fs_isdir(fs, STRVS(buf))) {
-			fs_lsfile(fs, STRVS(buf), &files);
-			uint i = 0;
-			strv_t file;
-			strbuf_foreach(&files, i, file)
-			{
-				path_push(&buf, file);
-				fs_rmfile(fs, STRVS(buf));
-				buf.len = path_len;
-			}
-			fs_rmdir(fs, STRVS(buf));
-			strbuf_reset(&files, 0);
+	int err = CERR_OK;
+	while (buf.len > base_len) {
+		if (buf.data[buf.len - 1] == SEP[0]) {
+			path_set_len(&buf, buf.len - 1);
+			continue;
 		}
-		pathv_rsplit(path, &path, NULL);
-		buf.len = base_len;
+
+		err = fs_remove_dir(fs, &buf, &files);
+		if (err) {
+			break;
+		}
+
+		strbuf_reset(&files, 0);
+		path_pop(&buf);
 	}
 
 	strbuf_free(&files);
-
-	return CERR_OK;
+	return err;
 }
 
 int fs_resolve(fs_t *fs, strv_t base, strv_t path, path_t *out)

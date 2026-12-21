@@ -1,8 +1,9 @@
 #include "path.h"
 
-#include "log.h"
-#include "platform.h"
+#include "mem.h"
 #include "test.h"
+
+#include <stdint.h>
 
 TEST(path_init)
 {
@@ -21,6 +22,8 @@ TEST(path_init_s)
 
 	EXPECT_NULL(path_init_s(NULL, STRV_NULL, 0));
 	EXPECT_NULL(path_init_s(NULL, STRVN(NULL, 1), 0));
+	EXPECT_NULL(path_init_s(&path, STRVN(NULL, 1), '/'));
+	EXPECT_NULL(path_init_s(&path, STRVN("", SIZE_MAX), '/'));
 	EXPECT_NULL(path_init_s(&path, STRVN("", 256), 0));
 	EXPECT_PTR(path_init_s(&path, STRV("."), 0), &path);
 	EXPECT_EQ(path.len, 1);
@@ -65,6 +68,28 @@ TEST(path_push_s)
 
 	EXPECT_EQ(path.len, 3);
 	EXPECT_STR(path.data, "a/b");
+
+	END;
+}
+
+TEST(path_push_s_capacity)
+{
+	START;
+
+	path_t path = {0};
+	REQUIRE_OK(path_init_s(&path, STRV("a"), '/') == NULL);
+	char child[C_MAX_PATH - 2];
+	mem_set(child, 'x', sizeof(child));
+	EXPECT_NULL(path_push_s(&path, STRVN(child, sizeof(child)), '/'));
+	EXPECT_NULL(path_push_s(&path, STRVN(child, SIZE_MAX), '/'));
+	EXPECT_EQ(path.len, 1u);
+	EXPECT_STR(path.data, "a");
+
+	EXPECT_PTR(path_push_s(&path, STRVN(child, sizeof(child) - 1), '/'), &path);
+	EXPECT_EQ(path.len, C_MAX_PATH - 1);
+	EXPECT_EQ(path.data[1], '/');
+	EXPECT_EQ(path.data[path.len - 1], 'x');
+	EXPECT_EQ(path.data[path.len], '\0');
 
 	END;
 }
@@ -383,6 +408,7 @@ STEST(path)
 	RUN(path_init_s);
 	RUN(path_push);
 	RUN(path_push_s);
+	RUN(path_push_s_capacity);
 	RUN(path_pop);
 	RUN(path_set_len);
 	RUN(path_ends);

@@ -1,9 +1,7 @@
 #ifndef FS_H
 #define FS_H
 
-#include "buf.h"
 #include "path.h"
-#include "str.h"
 #include "strbuf.h"
 
 typedef struct fs_s {

@@ -1,9 +1,6 @@
 #include "path.h"
 
-#include "log.h"
 #include "mem.h"
-#include "platform.h"
-#include "str.h"
 
 path_t *path_init(path_t *path, strv_t str)
 {
@@ -12,7 +9,7 @@ path_t *path_init(path_t *path, strv_t str)
 
 path_t *path_init_s(path_t *path, strv_t str, char sep)
 {
-	if (path == NULL || str.len + 1 > sizeof(path->data)) {
+	if (path == NULL || str.len >= sizeof(path->data) || (str.data == NULL && str.len != 0)) {
 		return NULL;
 	}
 
@@ -37,11 +34,16 @@ path_t *path_push(path_t *path, strv_t child)
 
 path_t *path_push_s(path_t *path, strv_t child, char sep)
 {
-	if (path == NULL || child.data == NULL || path->len + child.len + 1 > sizeof(path->data)) {
+	if (path == NULL || child.data == NULL || path->len >= sizeof(path->data)) {
 		return NULL;
 	}
 
-	if (path->len > 0 && path->data[path->len - 1] != '/' && path->data[path->len - 1] != '\\') {
+	int add_sep = path->len > 0 && path->data[path->len - 1] != '/' && path->data[path->len - 1] != '\\';
+	if (child.len >= sizeof(path->data) - path->len - add_sep) {
+		return NULL;
+	}
+
+	if (add_sep) {
 		path->data[path->len++] = sep;
 	}
 
