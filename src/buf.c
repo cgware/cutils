@@ -149,6 +149,34 @@ void *buf_alloc(buf_t *buf, size_t size, size_t *off)
 	return data;
 }
 
+int buf_alloc_aligned(buf_t *buf, size_t count, size_t size, size_t alignment, size_t *off)
+{
+#ifdef _MSC_VER
+	const size_t max_alignment = sizeof(void *) == 8 ? 16 : 8;
+#else
+	const size_t max_alignment = _Alignof(max_align_t);
+#endif
+	if (buf == NULL || size == 0 || alignment == 0 || max_alignment % alignment != 0) {
+		return 1;
+	}
+
+	size_t padding = (alignment - buf->used % alignment) % alignment;
+	if (count > (SIZE_MAX - padding) / size) {
+		return 1;
+	}
+
+	size_t bytes = padding + count * size;
+	if (buf_reserve_additional(buf, bytes) || buf->data == NULL || (uintptr_t)buf->data % alignment != 0) {
+		return 1;
+	}
+
+	if (off != NULL) {
+		*off = buf->used + padding;
+	}
+	buf->used += bytes;
+	return 0;
+}
+
 int buf_write_le(buf_t *buf, const void *val, size_t size)
 {
 	if (val == NULL || buf_reserve_additional(buf, size)) {

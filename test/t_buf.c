@@ -184,6 +184,134 @@ TEST(buf_alloc_growth_overflow)
 	END;
 }
 
+TESTP(buf_alloc_aligned_batch, size_t used, size_t expected_off)
+{
+	START;
+	uint32_t storage[4] = {0};
+	buf_t buf	    = {.data = storage, .size = sizeof(storage), .used = used};
+	size_t off	    = SIZE_MAX;
+	REQUIRE_OK(BUF_ALLOC_ALIGNED(&buf, uint32_t, 2, &off));
+	EXPECT_EQ(off, expected_off);
+	EXPECT_EQ(buf.used, expected_off + 2 * sizeof(uint32_t));
+	EXPECT_EQ((uintptr_t)buf_get(&buf, off) % _Alignof(uint32_t), 0u);
+	END;
+}
+
+TEST(buf_alloc_aligned_without_offset)
+{
+	START;
+	uint32_t storage[3] = {42};
+	buf_t buf	    = {.data = storage, .size = sizeof(storage), .used = sizeof(storage[0]) + 1};
+	REQUIRE_OK(BUF_ALLOC_ALIGNED(&buf, uint32_t, 1, NULL));
+	EXPECT_EQ(buf.used, sizeof(storage[0]) + _Alignof(uint32_t) + sizeof(uint32_t));
+	EXPECT_EQ(storage[0], 42u);
+	END;
+}
+
+TEST(buf_alloc_aligned_zero_count)
+{
+	START;
+	uint32_t storage[2] = {0};
+	buf_t buf	    = {.data = storage, .size = sizeof(storage), .used = 1};
+	size_t off	    = SIZE_MAX;
+	REQUIRE_OK(BUF_ALLOC_ALIGNED(&buf, uint32_t, 0, &off));
+	EXPECT_EQ(off, _Alignof(uint32_t));
+	EXPECT_EQ(buf.used, off);
+
+	size_t next = SIZE_MAX;
+	REQUIRE_OK(BUF_ALLOC_ALIGNED(&buf, uint32_t, 1, &next));
+	EXPECT_EQ(next, off);
+	EXPECT_EQ(buf.used, off + sizeof(uint32_t));
+	END;
+}
+
+TEST(buf_alloc_aligned_null_buffer)
+{
+	START;
+	size_t off = SIZE_MAX;
+	EXPECT_NE(buf_alloc_aligned(NULL, 1, 1, 1, &off), 0);
+	EXPECT_EQ(off, SIZE_MAX);
+	END;
+}
+
+TEST(buf_alloc_aligned_without_storage)
+{
+	START;
+	buf_t buf  = {0};
+	size_t off = SIZE_MAX;
+	EXPECT_NE(buf_alloc_aligned(&buf, 0, 1, 1, &off), 0);
+	EXPECT_EQ(buf.used, 0u);
+	EXPECT_EQ(off, SIZE_MAX);
+	END;
+}
+
+TESTP(buf_alloc_aligned_rejected, size_t count, size_t size, size_t alignment)
+{
+	START;
+	uint32_t storage[2] = {42};
+	buf_t buf	    = {.data = storage, .size = sizeof(storage), .used = 1};
+	size_t off	    = SIZE_MAX;
+	EXPECT_NE(buf_alloc_aligned(&buf, count, size, alignment, &off), 0);
+	EXPECT_EQ(off, SIZE_MAX);
+	EXPECT_EQ(buf.used, 1u);
+	EXPECT_EQ(storage[0], 42u);
+	END;
+}
+
+TEST(buf_alloc_aligned_retry_growth)
+{
+	START;
+	test_alloc_slot_t slots[8];
+	test_alloc_t pool;
+	test_alloc_init(&pool, slots, 8);
+	buf_t buf;
+	REQUIRE_OK(buf_init(&buf, 1, pool.alloc) == NULL);
+	REQUIRE_OK(buf_write_u8le(&buf, 42));
+
+	void *original = buf.data;
+	size_t off     = SIZE_MAX;
+	pool.fail_at   = pool.calls + 1;
+	EXPECT_NE(BUF_ALLOC_ALIGNED(&buf, uint32_t, 2, &off), 0);
+	EXPECT_PTR(buf.data, original);
+	EXPECT_EQ(buf.size, 1u);
+	EXPECT_EQ(buf.used, 1u);
+	EXPECT_EQ(off, SIZE_MAX);
+
+	REQUIRE_OK(BUF_ALLOC_ALIGNED(&buf, uint32_t, 2, &off));
+	EXPECT_EQ(off, _Alignof(uint32_t));
+	EXPECT_EQ(buf.used, off + 2 * sizeof(uint32_t));
+	EXPECT_EQ(*(uint8_t *)buf.data, 42u);
+	buf_free(&buf);
+	EXPECT(test_alloc_clean(&pool));
+	END;
+}
+
+TEST(buf_alloc_aligned_padding_overflow)
+{
+	START;
+	uint32_t storage = 42;
+	buf_t buf	 = {.data = &storage, .size = sizeof(storage), .used = SIZE_MAX};
+	size_t off	 = 17;
+	EXPECT_NE(buf_alloc_aligned(&buf, 0, 1, 2, &off), 0);
+	EXPECT_EQ(buf.used, SIZE_MAX);
+	EXPECT_EQ(off, 17u);
+	EXPECT_EQ(storage, 42u);
+	END;
+}
+
+TEST(buf_alloc_aligned_misaligned_storage)
+{
+	START;
+	uint32_t storage[2] = {42};
+	buf_t buf	    = {.data = (u8 *)storage + 1, .size = sizeof(storage) - 1};
+	size_t off	    = SIZE_MAX;
+	EXPECT_NE(BUF_ALLOC_ALIGNED(&buf, uint32_t, 1, &off), 0);
+	EXPECT_EQ(buf.used, 0u);
+	EXPECT_EQ(off, SIZE_MAX);
+	EXPECT_EQ(storage[0], 42u);
+	END;
+}
+
 TEST(buf_write_le)
 {
 	START;
@@ -1069,6 +1197,23 @@ STEST(buf)
 	RUN(buf_add);
 	RUN(buf_alloc);
 	RUN(buf_alloc_growth_overflow);
+	RUNP_NAMED(buf_alloc_aligned_batch, "empty", 0, 0);
+	RUNP_NAMED(buf_alloc_aligned_batch, "already_aligned", sizeof(uint32_t), sizeof(uint32_t));
+	RUNP_NAMED(buf_alloc_aligned_batch, "needs_padding", 1, _Alignof(uint32_t));
+	RUN(buf_alloc_aligned_without_offset);
+	RUN(buf_alloc_aligned_zero_count);
+	RUN(buf_alloc_aligned_null_buffer);
+	RUN(buf_alloc_aligned_without_storage);
+	RUNP_NAMED(buf_alloc_aligned_rejected, "zero_size", 1, 0, 1);
+	RUNP_NAMED(buf_alloc_aligned_rejected, "zero_alignment", 1, 1, 0);
+	RUNP_NAMED(buf_alloc_aligned_rejected, "non_power_of_two_alignment", 1, 1, 3);
+	RUNP_NAMED(buf_alloc_aligned_rejected, "excessive_alignment", 1, 1, SIZE_MAX);
+	RUNP_NAMED(buf_alloc_aligned_rejected, "count_times_size_overflow", SIZE_MAX / 2 + 1, 2, 1);
+	RUNP_NAMED(buf_alloc_aligned_rejected, "padding_plus_payload_overflow", SIZE_MAX, 1, 2);
+	RUNP_NAMED(buf_alloc_aligned_rejected, "used_plus_allocation_overflow", SIZE_MAX - 1, 1, 2);
+	RUN(buf_alloc_aligned_retry_growth);
+	RUN(buf_alloc_aligned_padding_overflow);
+	RUN(buf_alloc_aligned_misaligned_storage);
 	RUN(buf_write_le);
 	RUN(buf_write_be);
 	RUN(buf_write_u8le);

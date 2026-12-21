@@ -24,6 +24,10 @@ int buf_set(buf_t *buf, size_t off, size_t size, const void *data);
 int buf_add(buf_t *buf, size_t size, const void *data, size_t *off);
 void *buf_alloc(buf_t *buf, size_t size, size_t *off);
 
+int buf_alloc_aligned(buf_t *buf, size_t count, size_t size, size_t alignment, size_t *off);
+
+#define BUF_ALLOC_ALIGNED(buf, type, count, off) buf_alloc_aligned((buf), (count), sizeof(type), _Alignof(type), (off))
+
 int buf_set_str(buf_t *buf, size_t off, strv_t str, loc_t *loc);
 
 int buf_write_le(buf_t *buf, const void *val, size_t size);
