@@ -1769,11 +1769,80 @@ TEST(fs_mkpath_existing_parent)
 	REQUIRE_OK(fs_init(&vfs, 2, 1, ALLOC_STD) == NULL);
 	REQUIRE_OK(fs_mkdir(&vfs, STRV("parent")));
 
-	EXPECT_EQ(fs_mkpath(&vfs, STRV_NULL, STRV("parent/child")), CERR_OK);
+	EXPECT_EQ(fs_mkpath(&vfs, STRV_NULL, STRV("parent//child/")), CERR_OK);
 	EXPECT(fs_isdir(&vfs, STRV("parent/child")));
 	EXPECT_EQ(fs_mkpath(&vfs, STRV_NULL, STRV("parent/child")), CERR_OK);
 	EXPECT_EQ(vfs.nodes.cnt, 2u);
 	fs_free(&vfs);
+
+	END;
+}
+
+TEST(fs_mkpath_invalid_path)
+{
+	START;
+
+	fs_t vfs = {0};
+	REQUIRE_OK(fs_init(&vfs, 1, 1, ALLOC_STD) == NULL);
+	REQUIRE_OK(fs_mkdir(&vfs, STRV("base")));
+
+	char path[C_MAX_PATH];
+	mem_set(path, 'x', sizeof(path));
+	EXPECT_EQ(fs_mkpath(NULL, STRV_NULL, STRV("sub")), CERR_VAL);
+	EXPECT_EQ(fs_mkpath(&vfs, STRVN(path, sizeof(path)), STRV("sub")), CERR_VAL);
+	EXPECT_EQ(fs_mkpath(&vfs, STRV("base"), STRVN(path, sizeof(path))), CERR_VAL);
+	EXPECT_EQ(fs_mkpath(&vfs, STRV("base"), STRVN(path, sizeof(path) - 1)), CERR_VAL);
+	EXPECT_EQ(fs_mkpath(&vfs, STRV("base"), STRV_NULL), CERR_OK);
+	EXPECT_EQ(vfs.nodes.cnt, 1u);
+	fs_free(&vfs);
+
+	END;
+}
+
+TEST(fs_mkpath_file_conflict)
+{
+	START;
+
+	fs_t vfs = {0};
+	REQUIRE_OK(fs_init(&vfs, 2, 1, ALLOC_STD) == NULL);
+	REQUIRE_OK(fs_mkdir(&vfs, STRV("base")));
+	REQUIRE_OK(fs_mkfile(&vfs, STRV("base/file")));
+
+	int quiet = log_set_quiet(0, 1);
+	EXPECT_EQ(fs_mkpath(&vfs, STRV("missing"), STRV("child")), CERR_NOT_FOUND);
+	EXPECT_EQ(fs_mkpath(&vfs, STRV("base"), STRV("file/child")), CERR_EXIST);
+	log_set_quiet(0, quiet);
+	EXPECT(fs_isfile(&vfs, STRV("base/file")));
+	EXPECT(!fs_isdir(&vfs, STRV("base/file/child")));
+	fs_free(&vfs);
+
+	END;
+}
+
+TEST(fs_mkpath_alloc_failure)
+{
+	START;
+
+	test_alloc_slot_t slots[TEST_ALLOC_SLOTS(4096)];
+	test_alloc_t pool;
+	test_alloc_init(&pool, slots, sizeof(slots) / sizeof(*slots));
+	fs_t vfs = {0};
+	REQUIRE_OK(fs_init(&vfs, 2, 1, pool.alloc) == NULL);
+	REQUIRE_OK(fs_mkdir(&vfs, STRV("base")));
+
+	pool.fail_at = pool.calls + 1;
+	int quiet    = log_set_quiet(0, 1);
+	EXPECT_EQ(fs_mkpath(&vfs, STRV("base"), STRV("sub/child")), CERR_MEM);
+	log_set_quiet(0, quiet);
+	EXPECT(fs_isdir(&vfs, STRV("base/sub")));
+	EXPECT(!fs_isdir(&vfs, STRV("base/sub/child")));
+
+	pool.fail_at = 0;
+	EXPECT_EQ(fs_mkpath(&vfs, STRV("base"), STRV("sub/child")), CERR_OK);
+	EXPECT(fs_isdir(&vfs, STRV("base/sub/child")));
+	EXPECT_EQ(vfs.nodes.cnt, 3u);
+	fs_free(&vfs);
+	EXPECT(test_alloc_clean(&pool));
 
 	END;
 }
@@ -2743,6 +2812,9 @@ STEST(fs)
 	RUN(fs_mkfile_dir);
 	RUN(fs_mkpath);
 	RUN(fs_mkpath_existing_parent);
+	RUN(fs_mkpath_invalid_path);
+	RUN(fs_mkpath_file_conflict);
+	RUN(fs_mkpath_alloc_failure);
 	RUN(fs_rmdir);
 	RUN(fs_rmdir_arr);
 	RUN(fs_rmdir_file);

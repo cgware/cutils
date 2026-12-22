@@ -921,27 +921,35 @@ int fs_mkfile(fs_t *fs, strv_t path)
 int fs_mkpath(fs_t *fs, strv_t base, strv_t path)
 {
 	path_t buf = {0};
-	if (fs == NULL || path_init(&buf, base) == NULL) {
+	path_t dir = {0};
+	if (fs == NULL || path_init(&buf, base) == NULL || path_init(&dir, path) == NULL) {
 		return CERR_VAL;
 	}
 
-	cerr_t err;
 	if (base.data && !fs_isdir(fs, base)) {
-		err = CERR_NOT_FOUND;
-		log_error("cutils.file", "failed to create path: %s: \"%s\"", cerr_str(err), buf.data);
-		return err;
+		log_error("cutils.file", "failed to create path: %s: \"%s\"", cerr_str(CERR_NOT_FOUND), buf.data);
+		return CERR_NOT_FOUND;
 	}
 
-	path_t dir = {0};
-	path_init(&dir, path);
-	strv_t l;
 	path = STRVS(dir);
-
 	while (path.len > 0) {
-		pathv_lsplit(path, &l, &path);
-		path_push(&buf, l);
-		if (!fs_isdir(fs, STRVS(buf))) {
-			fs_mkdir(fs, STRVS(buf));
+		strv_t part;
+		pathv_lsplit(path, &part, &path);
+		if (part.len == 0) {
+			continue;
+		}
+
+		if (path_push(&buf, part) == NULL) {
+			return CERR_VAL;
+		}
+
+		if (fs_isdir(fs, STRVS(buf))) {
+			continue;
+		}
+
+		int err = fs_mkdir(fs, STRVS(buf));
+		if (err) {
+			return err;
 		}
 	}
 
