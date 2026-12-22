@@ -2,14 +2,14 @@
 
 #include "cfs.h"
 #include "log.h"
+#include "mem.h"
 
 typedef cerr_t (*fs_open_fn)(fs_t *fs, strv_t path, const char *mode, void **file);
 typedef cerr_t (*fs_close_fn)(fs_t *fs, void *file);
 
 typedef cerr_t (*fs_writeb_fn)(fs_t *fs, void *file, buf_t buf);
 typedef cerr_t (*fs_writes_fn)(fs_t *fs, void *file, strv_t str);
-typedef cerr_t (*fs_readb_fn)(fs_t *fs, void *file, buf_t buf, size_t size);
-typedef cerr_t (*fs_reads_fn)(fs_t *fs, void *file, str_t str, size_t size);
+typedef cerr_t (*fs_read_fn)(fs_t *fs, void *file, void *data, size_t size);
 
 typedef cerr_t (*fs_du_fn)(fs_t *fs, void *file, size_t *size);
 
@@ -35,8 +35,7 @@ typedef struct fs_ops_s {
 	fs_close_fn close;
 	fs_writeb_fn writeb;
 	fs_writes_fn writes;
-	fs_readb_fn readb;
-	fs_reads_fn reads;
+	fs_read_fn read;
 	fs_du_fn du;
 	fs_isdir_fn isdir;
 	fs_isfile_fn isfile;
@@ -242,38 +241,25 @@ static cerr_t vfs_writes(fs_t *fs, void *file, strv_t str)
 	return vfs_write(fs, file, str.data, str.len);
 }
 
-static cerr_t ofs_readb(fs_t *fs, void *file, buf_t buf, size_t size)
+static cerr_t ofs_read(fs_t *fs, void *file, void *data, size_t size)
 {
 	(void)fs;
-	return cfs_read(file, buf.data, size);
+	return cfs_read(file, data, size);
 }
 
-static cerr_t vfs_readb(fs_t *fs, void *file, buf_t buf, size_t size)
+static cerr_t vfs_read(fs_t *fs, void *file, void *data, size_t size)
 {
-	uint id = (uint)((size_t)file - 1);
+	uint id		      = (uint)((size_t)file - 1);
+	const fs_node_t *node = arr_get(&fs->nodes, id);
+	if (node == NULL) {
+		return CERR_NOT_FOUND;
+	}
 
-	fs_node_t *node = arr_get(&fs->nodes, id);
+	if (size > node->data.used || !(node->flags & (1 << FS_NODE_FLAG_OPEN))) {
+		return CERR_DESC;
+	}
 
-	buf_add(&buf, size, node->data.data, NULL);
-
-	return CERR_OK;
-}
-
-static cerr_t ofs_reads(fs_t *fs, void *file, str_t str, size_t size)
-{
-	(void)fs;
-	return cfs_read(file, str.data, size);
-}
-
-static cerr_t vfs_reads(fs_t *fs, void *file, str_t str, size_t size)
-{
-	uint id = (uint)((size_t)file - 1);
-
-	fs_node_t *node = arr_get(&fs->nodes, id);
-
-	str_cat(&str, STRVN(node->data.data, size));
-
-	return CERR_OK;
+	return mem_copy(data, size, node->data.data, size) == NULL ? CERR_VAL : CERR_OK;
 }
 
 static cerr_t ofs_du(fs_t *fs, void *file, size_t *size)
@@ -664,8 +650,7 @@ static const fs_ops_t s_fs_ops[] = {
 			.close	 = ofs_close,
 			.writeb	 = ofs_writeb,
 			.writes	 = ofs_writes,
-			.readb	 = ofs_readb,
-			.reads	 = ofs_reads,
+			.read	 = ofs_read,
 			.du	 = ofs_du,
 			.isdir	 = ofs_isdir,
 			.isfile	 = ofs_isfile,
@@ -684,8 +669,7 @@ static const fs_ops_t s_fs_ops[] = {
 			.close	 = vfs_close,
 			.writeb	 = vfs_writeb,
 			.writes	 = vfs_writes,
-			.readb	 = vfs_readb,
-			.reads	 = vfs_reads,
+			.read	 = vfs_read,
 			.du	 = vfs_du,
 			.isdir	 = vfs_isdir,
 			.isfile	 = vfs_isfile,
@@ -797,82 +781,77 @@ int fs_writes(fs_t *fs, void *file, strv_t str)
 	return CERR_OK;
 }
 
-int fs_readb(fs_t *fs, strv_t path, buf_t *buf)
+static int fs_read_file(fs_t *fs, strv_t path, fs_read_fn read, void *out)
 {
-	path_t tmp = {0};
-	if (fs == NULL || path_init(&tmp, path) == NULL) {
-		return CERR_VAL;
-	}
-
-	cerr_t err;
-
 	void *file;
-	err = fs_open(fs, STRVS(tmp), "rb", &file);
+	int err = fs_open(fs, path, "rb", &file);
 	if (err) {
 		return err;
 	}
 
 	size_t size;
 	err = fs_du(fs, file, &size);
-	if (err) {
-		fs_close(fs, file);
-		return err;
+	if (!err) {
+		err = read(fs, file, out, size);
 	}
 
+	int close_err = fs_close(fs, file);
+	return err ? err : close_err;
+}
+
+static cerr_t fs_read_data(fs_t *fs, void *file, void *data, size_t size)
+{
+	return size ? s_fs_ops[fs->virt].read(fs, file, data, size) : CERR_OK;
+}
+
+static cerr_t fs_read_buffer(fs_t *fs, void *file, void *out, size_t size)
+{
+	buf_t *buf = out;
 	if (buf_resize(buf, size)) {
-		fs_close(fs, file);
 		return CERR_MEM;
 	}
 
-	buf->used = 0;
-	s_fs_ops[fs->virt].readb(fs, file, *buf, size);
-	buf->used = size;
+	buf->used  = 0;
+	cerr_t err = fs_read_data(fs, file, buf->data, size);
+	if (err) {
+		return err;
+	}
 
-	fs_close(fs, file);
+	buf->used = size;
+	return CERR_OK;
+}
+
+int fs_readb(fs_t *fs, strv_t path, buf_t *buf)
+{
+	return fs_read_file(fs, path, fs_read_buffer, buf);
+}
+
+static cerr_t fs_read_string(fs_t *fs, void *file, void *out, size_t size)
+{
+	str_t *str = out;
+	if (size == SIZE_MAX || str_resize(str, size + 1)) {
+		return CERR_MEM;
+	}
+
+	str->len   = 0;
+	cerr_t err = fs_read_data(fs, file, str->data, size);
+	if (err) {
+		str->data[0] = '\0';
+		return err;
+	}
+
+	for (size_t i = 0; i < size; i++) {
+		if (str->data[i] != '\r') {
+			str->data[str->len++] = str->data[i];
+		}
+	}
+	str->data[str->len] = '\0';
 	return CERR_OK;
 }
 
 int fs_reads(fs_t *fs, strv_t path, str_t *str)
 {
-	path_t buf = {0};
-	if (fs == NULL || path_init(&buf, path) == NULL) {
-		return CERR_VAL;
-	}
-
-	cerr_t err;
-
-	void *file;
-	err = fs_open(fs, STRVS(buf), "rb", &file);
-	if (err) {
-		return err;
-	}
-
-	size_t size;
-	err = fs_du(fs, file, &size);
-	if (err) {
-		fs_close(fs, file);
-		return err;
-	}
-
-	if (str_resize(str, size + 1)) {
-		fs_close(fs, file);
-		return CERR_MEM;
-	}
-
-	str->len = 0;
-	s_fs_ops[fs->virt].reads(fs, file, *str, size);
-
-	str->len = 0;
-	for (size_t i = 0; i < size; i++) {
-		str->data[str->len] = str->data[i];
-		if (str->data[i] != '\r') {
-			str->len++;
-		}
-	}
-	str->data[str->len] = '\0';
-
-	fs_close(fs, file);
-	return CERR_OK;
+	return fs_read_file(fs, path, fs_read_string, str);
 }
 
 int fs_du(fs_t *fs, void *file, size_t *size)

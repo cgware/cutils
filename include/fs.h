@@ -19,6 +19,7 @@ int fs_close(fs_t *fs, void *file);
 
 int fs_writeb(fs_t *fs, void *file, buf_t buf);
 int fs_writes(fs_t *fs, void *file, strv_t str);
+
 int fs_readb(fs_t *fs, strv_t path, buf_t *buf);
 int fs_reads(fs_t *fs, strv_t path, str_t *str);
 

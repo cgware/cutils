@@ -62,6 +62,32 @@ TEST(fs_open)
 	END;
 }
 
+TEST(fs_open_append)
+{
+	START;
+
+	fs_t vfs = {0};
+	REQUIRE_OK(fs_init(&vfs, 2, 1, ALLOC_STD) == NULL);
+	REQUIRE_OK(fs_mkdir(&vfs, STRV("dir")));
+
+	void *file;
+	REQUIRE_OK(fs_open(&vfs, STRV("dir/file"), "a", &file));
+	REQUIRE_OK(fs_writes(&vfs, file, STRV("first")));
+	REQUIRE_OK(fs_close(&vfs, file));
+
+	REQUIRE_OK(fs_open(&vfs, STRV("dir/file"), "a", &file));
+	REQUIRE_OK(fs_writes(&vfs, file, STRV(" second")));
+	REQUIRE_OK(fs_close(&vfs, file));
+
+	char data[16];
+	str_t str = STRB(data, 0);
+	REQUIRE_OK(fs_reads(&vfs, STRV("dir/file"), &str));
+	EXPECT(strv_eq(STRVS(str), STRV("first second")));
+	fs_free(&vfs);
+
+	END;
+}
+
 TEST(fs_open_arr)
 {
 	START;
@@ -580,6 +606,29 @@ TEST(fs_writeb_invalid)
 	END;
 }
 
+TEST(fs_writeb_empty)
+{
+	START;
+
+	fs_t vfs = {0};
+	REQUIRE_OK(fs_init(&vfs, 1, 1, ALLOC_STD) == NULL);
+	void *file;
+	REQUIRE_OK(fs_open(&vfs, STRV(TEST_FILE), "w", &file));
+	EXPECT_EQ(fs_writeb(&vfs, file, (buf_t){0}), CERR_OK);
+
+	int quiet = log_set_quiet(0, 1);
+	EXPECT_EQ(fs_writeb(&vfs, file, (buf_t){.used = 1}), CERR_VAL);
+	log_set_quiet(0, quiet);
+
+	REQUIRE_OK(fs_close(&vfs, file));
+	quiet = log_set_quiet(0, 1);
+	EXPECT_EQ(fs_writeb(&vfs, file, (buf_t){0}), CERR_DESC);
+	log_set_quiet(0, quiet);
+	fs_free(&vfs);
+
+	END;
+}
+
 TEST(fs_writeb_oom)
 {
 	START;
@@ -706,6 +755,46 @@ TEST(fs_readb_arr)
 	log_set_quiet(0, 0);
 
 	vfs.paths.used = paths_used;
+
+	buf_free(&buf);
+	fs_free(&vfs);
+
+	END;
+}
+
+static int truncate_on_resize(alloc_t *alloc, void **ptr, size_t *old_size, size_t new_size)
+{
+	fs_t *vfs = alloc->priv;
+	void *file;
+	if (fs_open(vfs, STRV(TEST_FILE), "w", &file) || fs_close(vfs, file)) {
+		return 1;
+	}
+
+	return alloc_realloc_std(alloc, ptr, old_size, new_size);
+}
+
+TEST(fs_readb_truncated)
+{
+	START;
+
+	fs_t vfs = {0};
+	REQUIRE_OK(fs_init(&vfs, 1, 1, ALLOC_STD) == NULL);
+	void *file;
+	REQUIRE_OK(fs_open(&vfs, STRV(TEST_FILE), "w", &file));
+	REQUIRE_OK(fs_writes(&vfs, file, STRV("ab")));
+	REQUIRE_OK(fs_close(&vfs, file));
+
+	alloc_t alloc = ALLOC_STD;
+	alloc.priv    = &vfs;
+	alloc.realloc = truncate_on_resize;
+	buf_t buf     = {0};
+	REQUIRE_OK(buf_init(&buf, 1, alloc) == NULL);
+	buf.used = 1;
+
+	EXPECT_EQ(fs_readb(&vfs, STRV(TEST_FILE), &buf), CERR_DESC);
+	EXPECT_EQ(buf.used, 0u);
+	EXPECT_EQ(fs_readb(&vfs, STRV(TEST_FILE), &buf), CERR_OK);
+	EXPECT_EQ(buf.used, 0u);
 
 	buf_free(&buf);
 	fs_free(&vfs);
@@ -889,6 +978,84 @@ TEST(fs_reads_arr)
 
 	vfs.paths.used = paths_used;
 
+	fs_free(&vfs);
+
+	END;
+}
+
+TEST(fs_reads_virtual)
+{
+	START;
+
+	fs_t vfs = {0};
+	REQUIRE_OK(fs_init(&vfs, 1, 1, ALLOC_STD) == NULL);
+	void *file;
+	REQUIRE_OK(fs_open(&vfs, STRV(TEST_FILE), "w", &file));
+	REQUIRE_OK(fs_writes(&vfs, file, STRV("a\r\nb\r")));
+	REQUIRE_OK(fs_close(&vfs, file));
+
+	char data[6] = "old";
+	str_t str    = STRB(data, 3);
+	EXPECT_EQ(fs_reads(&vfs, STRV(TEST_FILE), &str), CERR_OK);
+	EXPECT_EQ(str.len, 3u);
+	EXPECT_STRN(str.data, "a\nb", str.len);
+	EXPECT_EQ(str.data[str.len], '\0');
+
+	REQUIRE_OK(fs_open(&vfs, STRV(TEST_FILE), "w", &file));
+	REQUIRE_OK(fs_close(&vfs, file));
+	EXPECT_EQ(fs_reads(&vfs, STRV(TEST_FILE), &str), CERR_OK);
+	EXPECT_EQ(str.len, 0u);
+	EXPECT_EQ(str.data[0], '\0');
+	fs_free(&vfs);
+
+	END;
+}
+
+static u64 fs_test_clock(void)
+{
+	return 0;
+}
+
+static void hide_file_on_resize(log_event_t *event, void *user)
+{
+	if (event->level == LOG_TRACE && strv_eq(strv_cstr(event->func), STRV("mem_realloc"))) {
+		fs_t *vfs = user;
+		arr_reset(&vfs->nodes, 0);
+	}
+}
+
+TEST(fs_reads_missing_during_resize)
+{
+	START;
+
+	fs_t vfs = {0};
+	REQUIRE_OK(fs_init(&vfs, 1, 1, ALLOC_STD) == NULL);
+	void *file;
+	REQUIRE_OK(fs_open(&vfs, STRV(TEST_FILE), "w", &file));
+	REQUIRE_OK(fs_writes(&vfs, file, STRV("new\r\n")));
+	REQUIRE_OK(fs_close(&vfs, file));
+
+	str_t str = STR("old");
+	REQUIRE_OK(str.data == NULL);
+
+	uint nodes_cnt	   = vfs.nodes.cnt;
+	int callback	   = log_add_callback(hide_file_on_resize, &vfs, LOG_TRACE);
+	log_clock_fn clock = log_set_clock(fs_test_clock);
+	int quiet	   = log_set_quiet(0, 1);
+	int err		   = fs_reads(&vfs, STRV(TEST_FILE), &str);
+	log_set_quiet(0, quiet);
+	log_set_clock(clock);
+	EXPECT_EQ(log_remove_callback(callback), 0);
+	vfs.nodes.cnt = nodes_cnt;
+
+	EXPECT_EQ(err, CERR_NOT_FOUND);
+	EXPECT_EQ(str.len, 0u);
+	EXPECT_EQ(str.data[0], '\0');
+	EXPECT_EQ(fs_reads(&vfs, STRV(TEST_FILE), &str), CERR_OK);
+	EXPECT_EQ(str.len, 4u);
+	EXPECT_STRN(str.data, "new\n", str.len);
+
+	str_free(&str);
 	fs_free(&vfs);
 
 	END;
@@ -1594,6 +1761,23 @@ TEST(fs_mkpath)
 	END;
 }
 
+TEST(fs_mkpath_existing_parent)
+{
+	START;
+
+	fs_t vfs = {0};
+	REQUIRE_OK(fs_init(&vfs, 2, 1, ALLOC_STD) == NULL);
+	REQUIRE_OK(fs_mkdir(&vfs, STRV("parent")));
+
+	EXPECT_EQ(fs_mkpath(&vfs, STRV_NULL, STRV("parent/child")), CERR_OK);
+	EXPECT(fs_isdir(&vfs, STRV("parent/child")));
+	EXPECT_EQ(fs_mkpath(&vfs, STRV_NULL, STRV("parent/child")), CERR_OK);
+	EXPECT_EQ(vfs.nodes.cnt, 2u);
+	fs_free(&vfs);
+
+	END;
+}
+
 TEST(fs_rmdir)
 {
 	START;
@@ -1883,6 +2067,7 @@ TEST(fs_rmpath_invalid_path)
 
 	char path[C_MAX_PATH];
 	mem_set(path, 'x', sizeof(path));
+	EXPECT_EQ(fs_rmpath(&vfs, STRVN(path, sizeof(path)), STRV("keep")), CERR_VAL);
 	EXPECT_EQ(fs_rmpath(&vfs, STRV("base"), STRVN(path, sizeof(path))), CERR_VAL);
 	EXPECT_EQ(fs_rmpath(&vfs, STRV("base"), STRVN(path, sizeof(path) - 1)), CERR_VAL);
 	EXPECT_EQ(fs_rmpath(&vfs, STRV("base"), STRV_NULL), CERR_OK);
@@ -2495,6 +2680,7 @@ STEST(fs)
 
 	RUN(fs_init_free);
 	RUN(fs_open);
+	RUN(fs_open_append);
 	RUN(fs_open_arr);
 	RUN(fs_open_dir);
 	RUN(fs_open_empty_path);
@@ -2516,17 +2702,21 @@ STEST(fs)
 	RUN(fs_writes_valid);
 	RUN(fs_writeb);
 	RUN(fs_writeb_invalid);
+	RUN(fs_writeb_empty);
 	RUN(fs_writeb_oom);
 	RUN(fs_writeb_valid);
 	RUN(fs_readb);
 	RUN(fs_readb_not_found);
 	RUN(fs_readb_arr);
+	RUN(fs_readb_truncated);
 	RUN(fs_readb_oom);
 	RUN(fs_readb_empty);
 	RUN(fs_readb_bin);
 	RUN(fs_reads);
 	RUN(fs_reads_not_found);
 	RUN(fs_reads_arr);
+	RUN(fs_reads_virtual);
+	RUN(fs_reads_missing_during_resize);
 	RUN(fs_reads_oom);
 #ifdef C_LINUX
 	RUN(fs_read_nonseekable);
@@ -2552,6 +2742,7 @@ STEST(fs)
 	RUN(fs_mkfile_exist);
 	RUN(fs_mkfile_dir);
 	RUN(fs_mkpath);
+	RUN(fs_mkpath_existing_parent);
 	RUN(fs_rmdir);
 	RUN(fs_rmdir_arr);
 	RUN(fs_rmdir_file);
