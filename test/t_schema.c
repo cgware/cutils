@@ -202,9 +202,15 @@ TEST(schema_add_fields_enum)
 	mem_oom(1);
 	schema.vals.used = schema.vals.size;
 	EXPECT_EQ(schema_add_fields(&schema, &fields, sizeof(fields)), 1);
+	EXPECT_EQ(schema.fields.cnt, 0u);
+	EXPECT_EQ(schema.strs.used, 0u);
+	EXPECT_EQ(schema.vals.used, schema.vals.size);
 	schema.vals.used = 0;
 	schema.strs.used = schema.strs.size - sizeof(size_t);
 	EXPECT_EQ(schema_add_fields(&schema, &fields, sizeof(fields)), 1);
+	EXPECT_EQ(schema.fields.cnt, 0u);
+	EXPECT_EQ(schema.strs.used, schema.strs.size - sizeof(size_t));
+	EXPECT_EQ(schema.vals.used, 0u);
 	schema.strs.used = 0;
 	mem_oom(0);
 	EXPECT_EQ(schema_add_fields(&schema, &fields, sizeof(fields)), 0);
@@ -212,6 +218,72 @@ TEST(schema_add_fields_enum)
 	fields.size = sizeof(vals[0].val) + 1;
 	EXPECT_EQ(schema_add_fields(&schema, &fields, sizeof(fields)), 1);
 
+	schema_free(&schema);
+
+	END;
+}
+
+TEST(schema_add_fields_enum_label_failure)
+{
+	START;
+
+	schema_t schema = {0};
+	REQUIRE_OK(schema_init(&schema, 3, 1, 3, ALLOC_STD) == NULL);
+	schema_val_t vals[]	     = {{1, STRV("one")}, {2, STRV("a label long enough to require buffer growth")}};
+	schema_field_desc_t fields[] = {
+		{STRV("first"), sizeof(u8), SCHEMA_TYPE_ENUM, vals, sizeof(vals[0])},
+		{STRV("mode"), sizeof(u8), SCHEMA_TYPE_ENUM, vals, sizeof(vals)},
+		{STRV("last"), sizeof(u8), SCHEMA_TYPE_INT, NULL, 0},
+	};
+
+	mem_oom(1);
+	int status = schema_add_fields(&schema, fields, sizeof(fields));
+	mem_oom(0);
+
+	EXPECT_EQ(status, 1);
+	EXPECT_EQ(schema.fields.cnt, 2u);
+	EXPECT_EQ(schema.strs.used, 3 * sizeof(size_t) + fields[0].name.len + vals[0].str.len + fields[2].name.len);
+	EXPECT_EQ(schema.vals.used, sizeof(u8) + sizeof(size_t));
+	const schema_field_t *first = schema_get_field(&schema, 0);
+	const schema_field_t *last  = schema_get_field(&schema, 1);
+	EXPECT(first && first->vals_cnt == 1 && strv_eq(schema_get_str(&schema, first->name), fields[0].name));
+	EXPECT(last && strv_eq(schema_get_str(&schema, last->name), fields[2].name));
+
+	size_t strs_used = schema.strs.used;
+	size_t vals_used = schema.vals.used;
+	REQUIRE_OK(schema_add_fields(&schema, &fields[1], sizeof(fields[1])));
+	EXPECT_EQ(schema.fields.cnt, 3u);
+	const schema_field_t *mode = schema_get_field(&schema, 2);
+	EXPECT(mode && mode->name == strs_used && mode->vals == vals_used);
+	EXPECT(mode && mode->vals_cnt == 2 && mode->len == vals[1].str.len);
+	schema_free(&schema);
+
+	END;
+}
+
+TEST(schema_add_fields_flag_value_failure)
+{
+	START;
+
+	schema_t schema = {0};
+	REQUIRE_OK(schema_init(&schema, 1, 1, 2, ALLOC_STD) == NULL);
+	schema_val_t vals[]	  = {{0, STRV("one")}, {1, STRV("two")}};
+	schema_field_desc_t field = {STRV("flags"), 0, SCHEMA_TYPE_FLAG, vals, sizeof(vals)};
+	size_t used		  = schema.vals.size - sizeof(u8) - sizeof(size_t);
+	schema.vals.used	  = used;
+
+	mem_oom(1);
+	int status = schema_add_fields(&schema, &field, sizeof(field));
+	mem_oom(0);
+
+	EXPECT_EQ(status, 1);
+	EXPECT_EQ(schema.fields.cnt, 0u);
+	EXPECT_EQ(schema.strs.used, 0u);
+	EXPECT_EQ(schema.vals.used, used);
+
+	REQUIRE_OK(schema_add_fields(&schema, &field, sizeof(field)));
+	EXPECT_EQ(schema.fields.cnt, 1u);
+	EXPECT_EQ(schema.vals.used, used + 2 * (sizeof(u8) + sizeof(size_t)));
 	schema_free(&schema);
 
 	END;
@@ -768,6 +840,8 @@ STEST(schema)
 #endif
 	RUN(schema_add_fields_str);
 	RUN(schema_add_fields_enum);
+	RUN(schema_add_fields_enum_label_failure);
+	RUN(schema_add_fields_flag_value_failure);
 	RUN(schema_add_fields_flag);
 	RUN(schema_get_field);
 	RUN(schema_add_layout);

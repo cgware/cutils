@@ -67,6 +67,31 @@ static int schema_field_size_valid(const schema_field_desc_t *field)
 	}
 }
 
+static int schema_add_field_values(schema_t *schema, schema_field_t *field, const schema_field_desc_t *desc)
+{
+	for (uint i = 0; i < desc->vals_size / sizeof(schema_val_t); i++) {
+		u8 *val = buf_alloc(&schema->vals, field->size + sizeof(size_t), NULL);
+		if (val == NULL) {
+			return 1;
+		}
+
+		size_t str;
+		if (strvbuf_add(&schema->strs, desc->vals[i].str, &str)) {
+			return 1;
+		}
+
+		if (desc->vals[i].str.len > field->len) {
+			field->len = desc->vals[i].str.len;
+		}
+
+		mem_copy(val, field->size, &desc->vals[i].val, field->size);
+		mem_copy(val + field->size, sizeof(str), &str, sizeof(str));
+		field->vals_cnt++;
+	}
+
+	return 0;
+}
+
 int schema_add_fields(schema_t *schema, schema_field_desc_t *fields, size_t size)
 {
 	if (schema == NULL || size / sizeof(*fields) > UINT_MAX - schema->fields.cnt) {
@@ -122,33 +147,11 @@ int schema_add_fields(schema_t *schema, schema_field_desc_t *fields, size_t size
 		f->type	    = fields[i].type;
 		f->name	    = strs_cnt;
 
-		switch (fields[i].type) {
-		case SCHEMA_TYPE_ENUM:
-		case SCHEMA_TYPE_FLAG:
-			for (uint j = 0; j < fields[i].vals_size / sizeof(schema_val_t); j++) {
-				size_t vals_cnt;
-				u8 *val = buf_alloc(&schema->vals, f->size + sizeof(size_t), &vals_cnt);
-				if (val == NULL) {
-					ret = 1;
-					continue;
-				}
-
-				size_t str;
-				if (strvbuf_add(&schema->strs, fields[i].vals[j].str, &str)) {
-					buf_reset(&schema->vals, vals_cnt);
-					ret = 1;
-					continue;
-				}
-
-				if (fields[i].vals[j].str.len > f->len) {
-					f->len = fields[i].vals[j].str.len;
-				}
-
-				f->vals_cnt++;
-				mem_copy(val, f->size, &fields[i].vals[j].val, f->size);
-				mem_copy(val + f->size, sizeof(str), &str, sizeof(str));
-			}
-		default: break;
+		if ((f->type == SCHEMA_TYPE_ENUM || f->type == SCHEMA_TYPE_FLAG) && schema_add_field_values(schema, f, &fields[i])) {
+			buf_reset(&schema->vals, f->vals);
+			strvbuf_reset(&schema->strs, f->name);
+			arr_reset(&schema->fields, fields_cnt);
+			ret = 1;
 		}
 	}
 
