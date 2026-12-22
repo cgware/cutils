@@ -204,8 +204,8 @@ static int schema_add_members(schema_t *schema, schema_layout_t *l, const schema
 
 		int found = 0;
 		uint id;
-		for (uint j = tl->members; j < tl->members + tl->members_cnt; j++) {
-			const schema_member_t *tm = arr_get(&schema->members, j);
+		for (uint j = 0; j < tl->members_cnt; j++) {
+			const schema_member_t *tm = arr_get(&schema->members, tl->members + j);
 			if (member->field == tm->field) {
 				found = 1;
 				id    = j;
@@ -270,24 +270,30 @@ const schema_layout_t *schema_get_layout(const schema_t *schema, uint layout)
 	return l;
 }
 
-const schema_member_t *schema_get_member(const schema_t *schema, uint layout, uint member)
+static int schema_member_index(const schema_t *schema, uint layout, uint member, uint *index)
 {
-	if (schema == NULL) {
-		return NULL;
-	}
-
 	const schema_layout_t *l = schema_get_layout(schema, layout);
 	if (l == NULL) {
+		return 1;
+	}
+
+	if (member >= l->members_cnt) {
+		log_error("cutils.schema", "invalid member: %u", member);
+		return 1;
+	}
+
+	*index = l->members + member;
+	return 0;
+}
+
+const schema_member_t *schema_get_member(const schema_t *schema, uint layout, uint member)
+{
+	uint index;
+	if (schema_member_index(schema, layout, member, &index)) {
 		return NULL;
 	}
 
-	const schema_member_t *m = arr_get(&schema->members, l->members + member);
-	if (m == NULL) {
-		log_error("cutils.layout", "failed to get field");
-		return NULL;
-	}
-
-	return m;
+	return arr_get(&schema->members, index);
 }
 
 strv_t schema_get_str(const schema_t *schema, size_t str)
@@ -301,19 +307,13 @@ strv_t schema_get_str(const schema_t *schema, size_t str)
 
 int schema_set_val(const schema_t *schema, uint layout, uint member, void *data, void *val)
 {
-	if (schema == NULL) {
+	uint index;
+	if (schema_member_index(schema, layout, member, &index)) {
 		return 1;
 	}
 
-	const schema_layout_t *l = arr_get(&schema->layouts, layout);
-	if (l == NULL) {
-		log_error("cutils.schema", "invalid layout: %d", layout);
-		return 1;
-	}
-
-	const field_map_t *map = arr_get(&schema->field_maps, l->members + member);
+	const field_map_t *map = arr_get(&schema->field_maps, index);
 	if (map == NULL) {
-		log_error("cutils.schema", "invalid member: %d", member);
 		return 1;
 	}
 
@@ -321,15 +321,13 @@ int schema_set_val(const schema_t *schema, uint layout, uint member, void *data,
 		return 0;
 	}
 
-	const schema_member_t *fm = schema_get_member(schema, layout, member);
+	const schema_member_t *fm = arr_get(&schema->members, index);
 	const schema_member_t *tm = schema_get_member(schema, 0, map->id);
-
-	void *to_val = (void *)schema_get_val(schema, map->id, data);
-
-	if (to_val == NULL) {
+	if (fm == NULL || tm == NULL || data == NULL) {
 		return 1;
 	}
 
+	byte *to_val = (byte *)data + tm->off;
 	mem_set(to_val, 0, tm->size);
 	mem_copy(to_val, tm->size, val, fm->size);
 
@@ -338,23 +336,8 @@ int schema_set_val(const schema_t *schema, uint layout, uint member, void *data,
 
 const void *schema_get_val(const schema_t *schema, uint member, const void *data)
 {
-	if (schema == NULL) {
-		return NULL;
-	}
-
-	const schema_layout_t *l = schema_get_layout(schema, 0);
-	if (l == NULL) {
-		log_error("cutils.schema", "invalid layout: %d", 0);
-		return NULL;
-	}
-
-	const schema_member_t *m = schema_get_member(schema, 0, l->members + member);
-	if (m == NULL) {
-		log_error("cutils.schema", "invalid member: %d", member);
-		return NULL;
-	}
-
-	if (data == NULL) {
+	const schema_member_t *m = schema_get_member(schema, 0, member);
+	if (m == NULL || data == NULL) {
 		return NULL;
 	}
 
@@ -468,8 +451,8 @@ size_t schema_print_data(const schema_t *schema, uint layout, const void *data, 
 
 	const u8 *bytes = data;
 
-	for (uint i = l->members; i < l->members + l->members_cnt; i++) {
-		const schema_member_t *m = arr_get(&schema->members, i);
+	for (uint i = 0; i < l->members_cnt; i++) {
+		const schema_member_t *m = arr_get(&schema->members, l->members + i);
 		const schema_field_t *f	 = schema_get_field(schema, m->field);
 		strv_t name		 = schema_get_str(schema, f->name);
 		dst.off += dputf(dst, "%.*s: ", name.len, name.data);

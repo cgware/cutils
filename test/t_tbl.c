@@ -152,6 +152,38 @@ TEST(tbl_set_cell_str)
 	END;
 }
 
+TEST(tbl_set_cell_str_wider_input)
+{
+	START;
+
+	tbl_t tbl = {0};
+	REQUIRE_OK(tbl_init(&tbl, 2, 2, 2, ALLOC_STD) == NULL);
+	schema_field_desc_t fields[] = {
+		{.name = STRV("a"), .type = SCHEMA_TYPE_STR},
+		{.name = STRV("b"), .type = SCHEMA_TYPE_STR},
+	};
+	REQUIRE_OK(schema_add_fields(&tbl.schema, fields, sizeof(fields)));
+
+	schema_member_desc_t target   = {0, 0};
+	schema_member_desc_t source[] = {{1, 0}, {0, 0}};
+	uint layout;
+	REQUIRE_OK(schema_add_layout(&tbl.schema, &target, sizeof(target), NULL));
+	REQUIRE_OK(schema_add_layout(&tbl.schema, source, sizeof(source), &layout));
+	REQUIRE_OK(tbl_init_rows(&tbl, 1, ALLOC_STD));
+
+	uint row;
+	REQUIRE_OK(tbl_add_row(&tbl, &row) == NULL);
+	REQUIRE_OK(tbl_set_cell_str(&tbl, row, 1, layout, STRV("hello")));
+	const size_t *cell = tbl_get_cell(&tbl, row, 0);
+	REQUIRE_OK(cell == NULL);
+	EXPECT(strv_eq(strvbuf_get(&tbl.strs, *cell), STRV("hello")));
+	EXPECT_EQ(schema_get_field(&tbl.schema, 0)->len, 5u);
+	EXPECT_EQ(schema_get_field(&tbl.schema, 1)->len, 1u);
+	tbl_free(&tbl);
+
+	END;
+}
+
 TEST(tbl_get_cell)
 {
 	START;
@@ -535,6 +567,7 @@ STEST(tbl)
 	RUN(tbl_add_row);
 	RUN(tbl_set_cell);
 	RUN(tbl_set_cell_str);
+	RUN(tbl_set_cell_str_wider_input);
 	RUN(tbl_get_cell);
 	RUN(tbl_map);
 	RUN(tbl_print);

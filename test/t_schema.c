@@ -424,16 +424,19 @@ TEST(schema_get_member)
 	schema_field_desc_t fields = {STRV_NULL, 1, SCHEMA_TYPE_INT, NULL, 0};
 	schema_add_fields(&schema, &fields, sizeof(fields));
 
-	uint layout;
+	uint layout, next;
 	schema_member_desc_t members = {0, 1};
-	schema_add_layout(&schema, &members, sizeof(members), &layout);
+	REQUIRE_OK(schema_add_layout(&schema, &members, sizeof(members), &layout));
+	REQUIRE_OK(schema_add_layout(&schema, &members, sizeof(members), &next));
 
 	EXPECT_NULL(schema_get_member(NULL, schema.layouts.cnt, schema.members.cnt));
 	log_set_quiet(0, 1);
 	EXPECT_NULL(schema_get_member(&schema, schema.layouts.cnt, schema.members.cnt));
-	EXPECT_NULL(schema_get_member(&schema, layout, schema.members.cnt));
+	EXPECT_NULL(schema_get_member(&schema, layout, 1));
+	EXPECT_NULL(schema_get_member(&schema, next, UINT_MAX));
 	log_set_quiet(0, 0);
 	EXPECT_NOT_NULL(schema_get_member(&schema, layout, 0));
+	EXPECT_NOT_NULL(schema_get_member(&schema, next, 0));
 
 	schema_free(&schema);
 
@@ -466,9 +469,10 @@ TEST(schema_set_val)
 	schema_field_desc_t fields = {STRV_NULL, sizeof(int), SCHEMA_TYPE_INT, NULL, 0};
 	schema_add_fields(&schema, &fields, sizeof(fields));
 
-	uint layout;
+	uint layout, next;
 	schema_member_desc_t members = {0, sizeof(int)};
-	schema_add_layout(&schema, &members, sizeof(members), &layout);
+	REQUIRE_OK(schema_add_layout(&schema, &members, sizeof(members), &layout));
+	REQUIRE_OK(schema_add_layout(&schema, &members, sizeof(members), &next));
 
 	int data = 0;
 	int val	 = 1;
@@ -476,12 +480,24 @@ TEST(schema_set_val)
 	EXPECT_EQ(schema_set_val(NULL, schema.layouts.cnt, 1, NULL, NULL), 1);
 	log_set_quiet(0, 1);
 	EXPECT_EQ(schema_set_val(&schema, schema.layouts.cnt, 1, NULL, NULL), 1);
-	EXPECT_EQ(schema_set_val(&schema, layout, 1, NULL, NULL), 1);
+	EXPECT_EQ(schema_set_val(&schema, layout, 1, &data, &val), 1);
+	EXPECT_EQ(data, 0);
+	EXPECT_EQ(schema_set_val(&schema, next, UINT_MAX, &data, &val), 1);
+	EXPECT_EQ(data, 0);
 	log_set_quiet(0, 0);
-	EXPECT_EQ(schema_set_val(&schema, layout, 0, NULL, NULL), 1);
 	EXPECT_EQ(schema_set_val(&schema, layout, 0, NULL, NULL), 1);
 	EXPECT_EQ(schema_set_val(&schema, layout, 0, &data, &val), 0);
 	EXPECT_EQ(data, val);
+	val = 2;
+	EXPECT_EQ(schema_set_val(&schema, next, 0, &data, &val), 0);
+	EXPECT_EQ(data, val);
+
+	arr_reset(&schema.field_maps, 1);
+	val = 3;
+	log_set_quiet(0, 1);
+	EXPECT_EQ(schema_set_val(&schema, next, 0, &data, &val), 1);
+	log_set_quiet(0, 0);
+	EXPECT_EQ(data, 2);
 
 	schema_free(&schema);
 
@@ -509,6 +525,9 @@ TEST(schema_set_val_drop)
 
 	int data = 0;
 
+	log_set_quiet(0, 1);
+	EXPECT_EQ(schema_set_val(&schema, 0, 0, &data, NULL), 1);
+	log_set_quiet(0, 0);
 	EXPECT_EQ(schema_set_val(&schema, layout, 0, &data, NULL), 0);
 
 	schema_free(&schema);
@@ -534,14 +553,16 @@ TEST(schema_get_val)
 	uint layout;
 	schema_member_desc_t members = {0, sizeof(int)};
 	schema_add_layout(&schema, &members, sizeof(members), &layout);
+	REQUIRE_OK(schema_add_layout(&schema, &members, sizeof(members), NULL));
 
 	int data = 1;
 
 	EXPECT_NULL(schema_get_val(NULL, 1, NULL));
 	log_set_quiet(0, 1);
-	EXPECT_NULL(schema_get_val(&schema, 1, NULL));
+	EXPECT_NULL(schema_get_val(&schema, 1, &data));
 	log_set_quiet(0, 0);
-	EXPECT_NOT_NULL(schema_get_val(&schema, 0, &data));
+	EXPECT_NULL(schema_get_val(&schema, 0, NULL));
+	EXPECT_PTR(schema_get_val(&schema, 0, &data), &data);
 
 	schema_free(&schema);
 
@@ -697,6 +718,10 @@ TEST(schema_print_data)
 	EXPECT_EQ(schema_print_data(&schema, schema.layouts.cnt, NULL, DST_NONE()), 0);
 	log_set_quiet(0, 0);
 	EXPECT_EQ(schema_print_data(&schema, layout, NULL, DST_NONE()), 0);
+	EXPECT_EQ(schema_print_data(&schema, layout, &data, DST_BUF(buf)), 18);
+	EXPECT_STR(buf, "field: 0x00000001\n")
+
+	REQUIRE_OK(schema_add_layout(&schema, &members, sizeof(members), &layout));
 	EXPECT_EQ(schema_print_data(&schema, layout, &data, DST_BUF(buf)), 18);
 	EXPECT_STR(buf, "field: 0x00000001\n")
 

@@ -118,7 +118,7 @@ int tbl_set_cell_str(tbl_t *tbl, uint row, uint col, uint layout, strv_t val)
 		return 1;
 	}
 
-	const schema_member_t *member = schema_get_member(&tbl->schema, 0, col);
+	const schema_member_t *member = schema_get_member(&tbl->schema, layout, col);
 	schema_field_t *field	      = (schema_field_t *)schema_get_field(&tbl->schema, member->field);
 	if (val.len > field->len) {
 		field->len = val.len;
