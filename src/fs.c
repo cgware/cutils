@@ -1,6 +1,7 @@
 #include "fs.h"
 
 #include "cfs.h"
+#include "checked_size.h"
 #include "log.h"
 #include "mem.h"
 
@@ -690,14 +691,17 @@ fs_t *fs_init(fs_t *fs, uint nodes_cap, int virt, alloc_t alloc)
 		return NULL;
 	}
 
-	fs->alloc = alloc;
-
-	if (virt &&
-	    (buf_init(&fs->paths, nodes_cap * 16, alloc) == NULL || arr_init(&fs->nodes, nodes_cap, sizeof(fs_node_t), alloc) == NULL)) {
-		return NULL;
+	*fs = (fs_t){.alloc = alloc, .virt = virt};
+	if (!virt) {
+		return fs;
 	}
 
-	fs->virt = virt;
+	size_t paths_size;
+	if (size_mul_checked(nodes_cap, 16, &paths_size) || buf_init(&fs->paths, paths_size, alloc) == NULL ||
+	    arr_init(&fs->nodes, nodes_cap, sizeof(fs_node_t), alloc) == NULL) {
+		fs_free(fs);
+		return NULL;
+	}
 
 	return fs;
 }

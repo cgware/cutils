@@ -5,6 +5,8 @@
 #include "test.h"
 #include "test_alloc.h"
 
+#include <limits.h>
+
 #ifdef C_LINUX
 	#include <dirent.h>
 	#include <unistd.h>
@@ -27,6 +29,64 @@ TEST(fs_init_free)
 
 	fs_free(NULL);
 	fs_free(&fs);
+
+	END;
+}
+
+TEST(fs_init_allocation_failure)
+{
+	START;
+
+	test_alloc_slot_t slots[TEST_ALLOC_SLOTS(1024)];
+	test_alloc_t pool;
+	test_alloc_init(&pool, slots, sizeof(slots) / sizeof(*slots));
+	fs_t fs = {0};
+
+	REQUIRE_OK(fs_init(&fs, 1, 1, pool.alloc) == NULL);
+	size_t calls = pool.calls;
+	EXPECT(calls > 0);
+	fs_free(&fs);
+	EXPECT(test_alloc_clean(&pool));
+
+	for (size_t i = 1; i <= calls; i++) {
+		pool.fail_at = pool.calls + i;
+		int quiet    = log_set_quiet(0, 1);
+		EXPECT_NULL(fs_init(&fs, 1, 1, pool.alloc));
+		log_set_quiet(0, quiet);
+		EXPECT_NULL(fs.paths.data);
+		EXPECT_NULL(fs.nodes.data);
+		EXPECT(test_alloc_clean(&pool));
+
+		fs_free(&fs);
+		EXPECT(test_alloc_clean(&pool));
+		pool.fail_at = 0;
+		EXPECT_PTR(fs_init(&fs, 1, 1, pool.alloc), &fs);
+		fs_free(&fs);
+		EXPECT(test_alloc_clean(&pool));
+	}
+
+	END;
+}
+
+TEST(fs_init_large_capacity)
+{
+	START;
+
+	test_alloc_slot_t slots[TEST_ALLOC_SLOTS(1024)];
+	test_alloc_t pool;
+	test_alloc_init(&pool, slots, sizeof(slots) / sizeof(*slots));
+	fs_t fs = {0};
+
+	const uint cap = UINT_MAX / 16 + 1;
+	EXPECT_PTR(fs_init(&fs, cap, 0, pool.alloc), &fs);
+	EXPECT_EQ(pool.calls, 0u);
+	fs_free(&fs);
+
+	int quiet = log_set_quiet(0, 1);
+	EXPECT_NULL(fs_init(&fs, cap, 1, pool.alloc));
+	log_set_quiet(0, quiet);
+	EXPECT_EQ(pool.calls, SIZE_MAX == UINT_MAX ? 0u : 1u);
+	EXPECT(test_alloc_clean(&pool));
 
 	END;
 }
@@ -2748,6 +2808,8 @@ STEST(fs)
 	SSTART;
 
 	RUN(fs_init_free);
+	RUN(fs_init_allocation_failure);
+	RUN(fs_init_large_capacity);
 	RUN(fs_open);
 	RUN(fs_open_append);
 	RUN(fs_open_arr);
