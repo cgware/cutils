@@ -1,4 +1,4 @@
-#include "schema.h"
+#include "schema_write.h"
 
 #include "log.h"
 #include "mem.h"
@@ -305,7 +305,7 @@ strv_t schema_get_str(const schema_t *schema, size_t str)
 	return strvbuf_get(&schema->strs, str);
 }
 
-int schema_set_val(const schema_t *schema, uint layout, uint member, void *data, void *val)
+int schema_resolve_write(const schema_t *schema, uint layout, uint member, schema_write_t *write)
 {
 	uint index;
 	if (schema_member_index(schema, layout, member, &index)) {
@@ -318,19 +318,43 @@ int schema_set_val(const schema_t *schema, uint layout, uint member, void *data,
 	}
 
 	if (map->drop) {
+		*write = (schema_write_t){0};
 		return 0;
 	}
 
-	const schema_member_t *fm = arr_get(&schema->members, index);
-	const schema_member_t *tm = schema_get_member(schema, 0, map->id);
-	if (fm == NULL || tm == NULL || data == NULL) {
+	const schema_member_t *source = arr_get(&schema->members, index);
+	const schema_member_t *target = schema_get_member(schema, 0, map->id);
+	if (source == NULL || target == NULL || source->size > target->size) {
 		return 1;
 	}
 
-	byte *to_val = (byte *)data + tm->off;
-	mem_set(to_val, 0, tm->size);
-	mem_copy(to_val, tm->size, val, fm->size);
+	*write = (schema_write_t){.target = target, .source_size = source->size};
+	return 0;
+}
 
+void schema_store_val(const schema_write_t *write, void *data, const void *val)
+{
+	byte *to_val = (byte *)data + write->target->off;
+	mem_set(to_val, 0, write->target->size);
+	mem_copy(to_val, write->target->size, val, write->source_size);
+}
+
+int schema_set_val(const schema_t *schema, uint layout, uint member, void *data, void *val)
+{
+	schema_write_t write;
+	if (schema_resolve_write(schema, layout, member, &write)) {
+		return 1;
+	}
+
+	if (write.target == NULL) {
+		return 0;
+	}
+
+	if (data == NULL) {
+		return 1;
+	}
+
+	schema_store_val(&write, data, val);
 	return 0;
 }
 

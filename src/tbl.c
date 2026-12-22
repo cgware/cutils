@@ -1,7 +1,7 @@
 #include "tbl.h"
 
 #include "log.h"
-#include "mem.h"
+#include "schema_write.h"
 
 typedef struct tbl_enum_s {
 	arr_t vals;
@@ -107,19 +107,28 @@ int tbl_set_cell_str(tbl_t *tbl, uint row, uint col, uint layout, strv_t val)
 		return 1;
 	}
 
-	size_t strs_cnt;
-	if (strvbuf_add(&tbl->strs, val, &strs_cnt)) {
-		log_error("cutils.tbl", "failed to add string");
-		return 1;
-	}
-
-	if (schema_set_val(&tbl->schema, layout, col, data, &strs_cnt)) {
+	schema_write_t write;
+	if (schema_resolve_write(&tbl->schema, layout, col, &write)) {
 		log_error("cutils.tbl", "failed to set cell");
 		return 1;
 	}
 
-	const schema_member_t *member = schema_get_member(&tbl->schema, layout, col);
-	schema_field_t *field	      = (schema_field_t *)schema_get_field(&tbl->schema, member->field);
+	if (write.target == NULL) {
+		return 0;
+	}
+
+	schema_field_t *field = arr_get(&tbl->schema.fields, write.target->field);
+	if (field == NULL || field->type != SCHEMA_TYPE_STR || write.source_size > sizeof(size_t)) {
+		return 1;
+	}
+
+	size_t offset;
+	if (strvbuf_add(&tbl->strs, val, &offset)) {
+		log_error("cutils.tbl", "failed to add string");
+		return 1;
+	}
+
+	schema_store_val(&write, data, &offset);
 	if (val.len > field->len) {
 		field->len = val.len;
 	}

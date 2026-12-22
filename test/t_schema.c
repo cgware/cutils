@@ -504,6 +504,29 @@ TEST(schema_set_val)
 	END;
 }
 
+TEST(schema_set_val_oversized_source)
+{
+	START;
+
+	schema_t schema = {0};
+	REQUIRE_OK(schema_init(&schema, 1, 2, 1, ALLOC_STD) == NULL);
+	schema_field_desc_t field = {.name = STRV("id"), .size = sizeof(u16), .type = SCHEMA_TYPE_INT};
+	REQUIRE_OK(schema_add_fields(&schema, &field, sizeof(field)));
+	schema_member_desc_t target = {0, sizeof(u8)};
+	schema_member_desc_t source = {0, sizeof(u16)};
+	uint layout;
+	REQUIRE_OK(schema_add_layout(&schema, &target, sizeof(target), NULL));
+	REQUIRE_OK(schema_add_layout(&schema, &source, sizeof(source), &layout));
+
+	u8 data	  = 7;
+	u16 value = 256;
+	EXPECT_NE(schema_set_val(&schema, layout, 0, &data, &value), 0);
+	EXPECT_EQ(data, 7);
+	schema_free(&schema);
+
+	END;
+}
+
 TEST(schema_set_val_drop)
 {
 	START;
@@ -756,6 +779,7 @@ STEST(schema)
 	RUN(schema_get_member);
 	RUN(schema_get_str);
 	RUN(schema_set_val);
+	RUN(schema_set_val_oversized_source);
 	RUN(schema_set_val_drop);
 	RUN(schema_get_val);
 	RUN(schema_print_val);
